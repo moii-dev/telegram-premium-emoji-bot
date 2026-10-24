@@ -15,3 +15,6 @@ class Settings(BaseSettings):
     retention_days: int = Field(30, ge=1)
     rembg_model: str = "u2net"
     log_level: str = "INFO"
+    custom_emoji_enabled: bool = True
+    custom_emoji_set_name: str = ""
+    colored_buttons: bool = True

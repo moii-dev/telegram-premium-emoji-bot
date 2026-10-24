@@ -1,14 +1,21 @@
 import asyncio
 import logging
 import os
+import sys
 from contextlib import suppress
+from pathlib import Path
+
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from aiogram import Bot, Dispatcher
+from aiogram.client.default import DefaultBotProperties
 from aiogram.fsm.storage.memory import SimpleEventIsolation
 from aiogram.types import BotCommand
 
+from bot import emoji, keyboards
 from bot.handlers.main import router
-from bot.middleware import AdmissionMiddleware, FloodRetry
+from bot.middleware import AdmissionMiddleware, FloodRetry, VisualFallback
 from bot.states.storage import SQLiteStorage
 from config.settings import Settings
 from database.repository import Database
@@ -27,11 +34,14 @@ async def main():
     logging.getLogger("aiohttp").setLevel(logging.WARNING)
     db = Database(settings.data_dir / "bot.sqlite3")
     await db.open()
-    bot = Bot(settings.bot_token.get_secret_value())
+    bot = Bot(settings.bot_token.get_secret_value(), default=DefaultBotProperties(parse_mode="HTML"))
     bot.session.middleware(FloodRetry())
+    bot.session.middleware(VisualFallback())
     task = None
     try:
         me = await bot.get_me()
+        keyboards.COLORED_BUTTONS = settings.colored_buttons
+        await emoji.initialize(bot, settings.custom_emoji_enabled, settings.custom_emoji_set_name)
         processor = ImageProcessor(BackgroundRemover(settings.rembg_model), settings.max_image_pixels)
         emojis = EmojiService(db, processor, settings)
         stickers = StickerService(bot, db, me.username)

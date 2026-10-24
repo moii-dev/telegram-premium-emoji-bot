@@ -1,10 +1,25 @@
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
+COLORED_BUTTONS = True
+
+
+def button(text, data, style=None, icon=None):
+    # aiogram 3.x preserves extra_data in serialization on older releases too.
+    from bot.emoji import icon as emoji_icon
+
+    fields = {}
+    if style and COLORED_BUTTONS:
+        fields["style"] = style
+    if icon and emoji_icon(icon):
+        fields["icon_custom_emoji_id"] = emoji_icon(icon)
+    return InlineKeyboardButton(text=text, callback_data=data, **fields)
+
 
 def keyboard(rows):
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [InlineKeyboardButton(text=text, callback_data=data) for text, data in row] for row in rows
+            [item if isinstance(item, InlineKeyboardButton) else button(*item) for item in row]
+            for row in rows
         ]
     )
 
@@ -12,28 +27,46 @@ def keyboard(rows):
 def home():
     return keyboard(
         [
-            [("✨ Создать эмодзи", "new")],
-            [("🗂 Мои наборы", "packs"), ("➕ Создать набор", "newpack")],
-            [("🕘 История", "history:0"), ("⚙️ Настройки", "settings")],
-            [("❔ Помощь", "help")],
+            [button("Создать эмодзи", "new", "primary", "create")],
+            [button("Мои наборы", "packs", icon="packs")],
+            [button("Настройки", "settings", icon="settings"), button("Помощь", "help", icon="help")],
         ]
     )
 
 
 def cancel():
-    return keyboard([[("Отмена / Главное меню", "home")]])
+    return keyboard([[button("Отмена", "home", "danger")]])
+
+
+def configure(eid):
+    return keyboard(
+        [
+            [button("Создать эмодзи", f"render:{eid}", "success", "create")],
+            [button("Изменить фон", f"background:{eid}", "primary")],
+            [button("Настройки изображения", f"edit:{eid}", icon="settings")],
+            [button("Отмена", "home", "danger")],
+        ]
+    )
+
+
+def background(eid):
+    return keyboard(
+        [
+            [button("Сохранить исходный фон", f"apply:{eid}:bgkeep", "success")],
+            [button("Удалить фон", f"apply:{eid}:bgremove", "primary")],
+            [button("Назад", f"configure:{eid}")],
+        ]
+    )
 
 
 def preview(eid, batch=False, rectangular=False):
     rows = [
-        [("➕ Добавить в набор", f"choose:{eid}:one")],
-        [("🎛 Изменить обработку", f"edit:{eid}")],
-        [("Оставить оригинал", f"apply:{eid}:keep"), ("Автоматический режим", f"apply:{eid}:auto")],
-        [("✏️ Добавить обводку", f"apply:{eid}:stroke"), ("✂️ Удалить фон", f"apply:{eid}:remove")],
-        [("🔄 Создать заново", f"apply:{eid}:keep"), ("Другое фото", "new")],
+        [("Добавить в набор", f"choose:{eid}:one", "success", "packs")],
+        [("Изменить обработку", f"edit:{eid}", "primary", "settings")],
+        [("Другое фото", "new", "primary")],
     ]
     if batch:
-        rows.insert(1, [("📚 Весь альбом → в набор", f"choose:{eid}:batch")])
+        rows.insert(1, [("Весь альбом → в набор", f"choose:{eid}:batch")])
     if rectangular:
         rows.append([("Добавить поля", f"apply:{eid}:pad"), ("Обрезать до квадрата", f"apply:{eid}:crop")])
     rows.append([("Главное меню", "home")])
@@ -60,7 +93,7 @@ def editor(eid, options):
                 (f"Обводка {options.thickness}px → +1", f"apply:{eid}:thicker"),
                 (f"Цвет: {options.outline}", f"apply:{eid}:color"),
             ],
-            [("Сохранить как настройки", f"default:{eid}"), ("Готово", f"show:{eid}")],
-            [("Отмена", "home")],
+            [("Сохранить настройки", f"default:{eid}", "success"), ("Готово", f"configure:{eid}", "success")],
+            [("Отмена", "home", "danger")],
         ]
     )

@@ -3,7 +3,55 @@ from collections import Counter
 
 from aiogram import BaseMiddleware
 from aiogram.client.session.middlewares.base import BaseRequestMiddleware
-from aiogram.exceptions import TelegramRetryAfter
+from aiogram.exceptions import TelegramBadRequest, TelegramRetryAfter
+
+from bot import emoji, templates
+
+
+class VisualFallback(BaseRequestMiddleware):
+    """Retry only explicit visual-feature rejection, never network/mutation errors."""
+
+    async def __call__(self, make_request, bot, method):
+        import re
+
+        def plain(request):
+            changes = {}
+            for field in ("text", "caption"):
+                value = getattr(request, field, None)
+                if isinstance(value, str):
+                    changes[field] = re.sub(r'<tg-emoji emoji-id="[0-9]+">.*?</tg-emoji> ?', "", value)
+            markup = getattr(request, "reply_markup", None)
+            if markup and hasattr(markup, "inline_keyboard"):
+                changes["reply_markup"] = markup.model_copy(
+                    update={
+                        "inline_keyboard": [
+                            [b.model_copy(update={"icon_custom_emoji_id": None}) for b in row]
+                            for row in markup.inline_keyboard
+                        ]
+                    }
+                )
+            return request.model_copy(update=changes)
+
+        # Once permission has been rejected, avoid repeating it on every screen.
+        if getattr(self, "emoji_rejected", False):
+            method = plain(method)
+        try:
+            return await make_request(bot, method)
+        except TelegramBadRequest as exc:
+            reason = exc.message.lower().replace("_", " ")
+            if not any(
+                term in reason
+                for term in ("custom emoji", "premium", "emoji id", "emoji identifier", "button icon")
+            ):
+                raise
+            fallback = plain(method)
+            if fallback.model_dump() == method.model_dump():
+                raise
+            self.emoji_rejected = True
+            emoji.CATALOG.clear()
+            logger.warning("Telegram rejected UI custom emoji; using plain typography")
+            return await make_request(bot, fallback)
+
 
 logger = logging.getLogger(__name__)
 
@@ -27,7 +75,10 @@ class AdmissionMiddleware(BaseMiddleware):
             if callback:
                 await callback.answer("Очередь заполнена. Попробуйте через минуту.", show_alert=True)
             elif self.users[user.id] < 10:
-                await message.answer("Очередь заполнена. Попробуйте через минуту.")
+                await message.answer(
+                    templates.notice("Очередь заполнена", "Попробуй через минуту.", "processing"),
+                    parse_mode="HTML",
+                )
             return
         self.total += 1
         self.users[user.id] += 1

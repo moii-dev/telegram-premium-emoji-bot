@@ -1,5 +1,6 @@
 import json
 import logging
+from contextlib import asynccontextmanager
 from dataclasses import replace
 
 from aiogram import F, Router
@@ -8,7 +9,8 @@ from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.types import BufferedInputFile, CallbackQuery, ErrorEvent, FSInputFile, Message
 
-from bot.keyboards import cancel, editor, home, keyboard, preview
+from bot import templates as ui
+from bot.keyboards import background, cancel, configure, editor, home, keyboard, preview
 from bot.states import Flow
 from services.image_processor import PRESETS, Options
 from utils.files import LimitedBuffer
@@ -16,24 +18,26 @@ from utils.files import LimitedBuffer
 router = Router()
 logger = logging.getLogger(__name__)
 
-HELP = (
-    "Отправьте фото или статичный PNG/WEBP/JPEG как файл (так сохраняется прозрачность). "
-    "По умолчанию сохраняются фон, цвета и композиция. Удаление фона запускается только по вашему выбору. "
-    "Автоматический режим лишь рекомендует вариант. Для неквадратных фото доступны поля и обрезка. "
-    "Можно отправить альбом до 10 фотографий: у каждого результата есть кнопка добавления всего альбома.\n\n"
-    "Выберите обработку, затем добавьте результат в существующий или новый набор. "
-    "Создание пустого набора невозможно: сначала нужен хотя бы один эмодзи. "
-    "Бот управляет только наборами, которые он создал для вас.\n\n"
-    "Для добавления и использования наборов нужен Telegram Premium. Бот не может выдать Premium "
-    "или установить набор за вас: откройте ссылку и добавьте его в Telegram. "
-    "Просмотр PNG работает без Premium.\n\n"
-    "Масштаб больше 1× может обрезать края — это удобно для крупного плана. "
-    "Увеличение не восстанавливает потерянные детали. Качество удаления фона зависит от фото.\n\n"
-    "/start — меню · /cancel — отмена · /help — помощь"
-)
+
+@asynccontextmanager
+async def operation(message, title):
+    status = await message.answer(
+        ui.notice(title, "Это может занять некоторое время…", "processing"), parse_mode="HTML"
+    )
+    try:
+        yield status
+    except Exception:
+        try:
+            await status.edit_text(
+                ui.notice("Действие не завершено", "Подробности — в следующем сообщении.", "error"),
+                parse_mode="HTML",
+            )
+        except TelegramAPIError:
+            logger.warning("Could not update operation status")
+        raise
 
 
-async def show(message, uid, eid, db, editing=False, emojis=None):
+async def show(message, uid, eid, db, editing=False, emojis=None, configuring=False):
     record = await db.emoji(uid, eid)
     opts = Options(**json.loads(record["options"]))
     rectangular, suggestion = await emojis.analyze(record) if emojis else (False, "")
@@ -42,15 +46,17 @@ async def show(message, uid, eid, db, editing=False, emojis=None):
         detail += "\n" + suggestion
     if rectangular:
         detail += "\nФото неквадратное: выберите поля (всё фото) или центральную обрезку до квадрата."
-    mode = {"keep": "Оставить оригинал", "remove": "Удалить фон", "auto": "Авто — рекомендация"}.get(
-        opts.mode, opts.mode
+    markup = (
+        editor(eid, opts)
+        if editing
+        else configure(eid)
+        if configuring
+        else preview(eid, bool(record["batch"]), rectangular)
     )
-    markup = editor(eid, opts) if editing else preview(eid, bool(record["batch"]), rectangular)
     await message.answer_document(
         FSInputFile(record["result"], filename="emoji.png"),
-        caption=f"Эмодзи #{eid} · 100×100 · PNG с альфа-каналом\n"
-        f"Режим: {mode}. Фон: {'удаление включено' if opts.remove_bg else 'сохранён'}. "
-        f"Готов для добавления в набор.{detail}",
+        caption=ui.image(eid, opts, detail, configuring, editing),
+        parse_mode="HTML",
         reply_markup=markup,
     )
 
@@ -59,14 +65,12 @@ async def show(message, uid, eid, db, editing=False, emojis=None):
 @router.message(Command("cancel"))
 async def start(message: Message, state: FSMContext):
     await state.clear()
-    await message.answer(
-        "✨ Фото → ваш кастомный эмодзи\nОтправьте фотографию или выберите действие.", reply_markup=home()
-    )
+    await message.answer(ui.home(), parse_mode="HTML", reply_markup=home())
 
 
 @router.message(Command("help"))
 async def help_command(message: Message):
-    await message.answer(HELP, reply_markup=home())
+    await message.answer(ui.help_text(), parse_mode="HTML", reply_markup=home())
 
 
 @router.callback_query(F.data.in_({"home", "new", "newpack", "settings", "help", "packs"}))
@@ -75,22 +79,25 @@ async def menu(call: CallbackQuery, state: FSMContext, db, bot, stickers):
     await state.clear()
     action = call.data
     if action == "home":
-        await call.message.answer("Главное меню", reply_markup=home())
+        await call.message.answer(ui.home(), parse_mode="HTML", reply_markup=home())
     elif action in {"new", "newpack"}:
         await state.set_state(Flow.photo)
         await call.message.answer(
-            "Отправьте фото или альбом. После обработки выберите «Добавить в набор». "
-            "Новый набор создаётся с первым эмодзи.",
+            ui.notice(
+                "Загрузи фотографию",
+                "Отправь фото, файл PNG / WEBP / JPEG или альбом до 10 фото. Исходный фон сохраняется.",
+                "photo",
+            ),
+            parse_mode="HTML",
             reply_markup=cancel(),
         )
     elif action == "help":
-        await call.message.answer(HELP, reply_markup=home())
+        await call.message.answer(ui.help_text(), parse_mode="HTML", reply_markup=home())
     elif action == "settings":
         opts = Options(**await db.options(call.from_user.id))
         await call.message.answer(
-            f"Настройки новых фотографий: {opts.mode}, масштаб {opts.scale}×, "
-            f"отступ {opts.padding}px, обводка {opts.thickness}px.\n"
-            "Точные настройки доступны под готовым изображением.",
+            ui.settings(opts),
+            parse_mode="HTML",
             reply_markup=keyboard(
                 [
                     [("Авто — рекомендация", "preset:auto"), ("Оставить оригинал", "preset:keep")],
@@ -103,9 +110,16 @@ async def menu(call: CallbackQuery, state: FSMContext, db, bot, stickers):
         await stickers.reconcile(call.from_user.id)
         packs = await db.packs(call.from_user.id, bot.id)
         await call.message.answer(
-            "Ваши наборы:" if packs else "Наборов пока нет. Отправьте фото.",
+            ui.notice(
+                "Мои наборы", "Выбери набор." if packs else "Наборов пока нет. Начни с фотографии.", "packs"
+            ),
+            parse_mode="HTML",
             reply_markup=keyboard(
-                [[(p["title"], f"pack:{p['id']}:0")] for p in packs] + [[("Меню", "home")]]
+                [[(p["title"], f"pack:{p['id']}:0")] for p in packs]
+                + [
+                    [("Создать набор", "newpack", "primary"), ("История", "history:0")],
+                    [("Главное меню", "home")],
+                ]
             ),
         )
 
@@ -120,20 +134,24 @@ async def preset(call: CallbackQuery, db):
 async def upload(message: Message, state: FSMContext, db, emojis, settings, bot):
     current = await state.get_state()
     if current in {Flow.title.state, Flow.rename.state}:
-        await message.answer("Сейчас ожидается название. /cancel — отмена.")
+        await message.answer(
+            ui.notice("Ожидается название", "Введи название или нажми /cancel.", "packs"), parse_mode="HTML"
+        )
         return
     file = message.photo[-1] if message.photo else message.document
     if file.file_size is None or file.file_size > settings.max_file_mb * 1024**2:
         raise ValueError(f"Максимальный размер файла — {settings.max_file_mb} МиБ.")
     if message.document and message.document.mime_type not in {"image/png", "image/jpeg", "image/webp"}:
         raise ValueError("Отправьте статичный PNG, WEBP или JPEG.")
-    status = await message.answer("⏳ Изображение в очереди. Обрабатываю…")
-    raw = LimitedBuffer(settings.max_file_mb * 1024**2)
-    await bot.download(file, destination=raw)
-    opts = Options(**await db.options(message.from_user.id))
-    eid = await emojis.create(message.from_user.id, raw.getvalue(), opts, message.media_group_id)
-    await status.edit_text("✅ Готово")
-    await show(message, message.from_user.id, eid, db, emojis=emojis)
+    async with operation(message, "Загрузка фотографии") as status:
+        raw = LimitedBuffer(settings.max_file_mb * 1024**2)
+        await bot.download(file, destination=raw)
+        opts = Options(**await db.options(message.from_user.id))
+        eid = await emojis.create(message.from_user.id, raw.getvalue(), opts, message.media_group_id)
+        await status.edit_text(
+            ui.notice("Фотография загружена", "Настрой изображение ниже.", "photo"), parse_mode="HTML"
+        )
+    await show(message, message.from_user.id, eid, db, emojis=emojis, configuring=True)
 
 
 @router.callback_query(F.data.startswith("history:"))
@@ -147,7 +165,9 @@ async def history(call: CallbackQuery, db):
     if len(rows) == 10:
         buttons.append([("Далее →", f"history:{offset + 10}")])
     await call.message.answer(
-        "История:" if rows else "История пуста.", reply_markup=keyboard(buttons + [[("Меню", "home")]])
+        ui.notice("История", "Выбери изображение." if rows else "Пока здесь пусто.", "photo"),
+        parse_mode="HTML",
+        reply_markup=keyboard(buttons + [[("Меню", "home")]]),
     )
 
 
@@ -162,6 +182,32 @@ async def open_image(call: CallbackQuery, db, emojis):
         db,
         editing=call.data.startswith("edit:"),
         emojis=emojis,
+    )
+
+
+@router.callback_query(F.data.startswith("configure:"))
+@router.callback_query(F.data.startswith("render:"))
+async def configure_image(call: CallbackQuery, db, emojis):
+    await call.answer("Эмодзи готов" if call.data.startswith("render:") else None)
+    await show(
+        call.message,
+        call.from_user.id,
+        int(call.data.split(":")[1]),
+        db,
+        emojis=emojis,
+        configuring=call.data.startswith("configure:"),
+    )
+
+
+@router.callback_query(F.data.startswith("background:"))
+async def background_menu(call: CallbackQuery, db):
+    eid = int(call.data.split(":")[1])
+    await db.emoji(call.from_user.id, eid)
+    await call.answer()
+    await call.message.answer(
+        ui.notice("Фон фотографии", "Исходный фон сохраняется, пока ты не выберешь удаление.", "photo"),
+        parse_mode="HTML",
+        reply_markup=background(eid),
     )
 
 
@@ -182,6 +228,8 @@ async def apply(call: CallbackQuery, db, emojis):
         opts = PRESETS[action]
     else:
         changes = {
+            "bgkeep": {"remove_bg": False},
+            "bgremove": {"remove_bg": True},
             "stroke": {"thickness": 2},
             "pad": {"layout": "pad"},
             "crop": {"layout": "crop"},
@@ -194,8 +242,19 @@ async def apply(call: CallbackQuery, db, emojis):
             "color": {"outline": "black" if opts.outline == "white" else "white"},
         }
         opts = replace(opts, mode="manual", **changes[action])
-    result = await emojis.reprocess(call.from_user.id, int(eid), opts)
-    await show(call.message, call.from_user.id, result, db, editing=True, emojis=emojis)
+    async with operation(call.message, "Обработка изображения") as status:
+        result = await emojis.reprocess(call.from_user.id, int(eid), opts)
+        await status.edit_text(ui.notice("Изображение обновлено"), parse_mode="HTML")
+    background_action = action in {"bgkeep", "bgremove"}
+    await show(
+        call.message,
+        call.from_user.id,
+        result,
+        db,
+        editing=not background_action,
+        configuring=background_action,
+        emojis=emojis,
+    )
 
 
 async def selected(db, uid, eid, kind):
@@ -212,10 +271,11 @@ async def choose(call: CallbackQuery, db, bot):
     records = await selected(db, call.from_user.id, int(eid), kind)
     packs = await db.packs(call.from_user.id, bot.id)
     rows = [[(p["title"], f"add:{p['id']}:{eid}:{kind}")] for p in packs]
-    rows.append([("➕ Новый набор", f"create:{eid}:{kind}")])
+    rows.append([("Новый набор", f"create:{eid}:{kind}", "primary")])
     await call.message.answer(
-        f"Выбрано изображений: {len(records)}. Куда добавить?",
-        reply_markup=keyboard(rows + [[("Отмена", "home")]]),
+        ui.notice("Выбери набор", f"Выбрано изображений: {len(records)}.", "packs"),
+        parse_mode="HTML",
+        reply_markup=keyboard(rows + [[("Отмена", "home", "danger")]]),
     )
 
 
@@ -227,7 +287,11 @@ async def new_pack(call: CallbackQuery, state: FSMContext, db):
     await state.clear()
     await state.set_state(Flow.title)
     await state.update_data(ids=[r["id"] for r in records])
-    await call.message.answer("Введите название набора (1–64 символа).", reply_markup=cancel())
+    await call.message.answer(
+        ui.notice("Новый набор", "Введи название: от 1 до 64 символов.", "packs"),
+        parse_mode="HTML",
+        reply_markup=cancel(),
+    )
 
 
 @router.message(Flow.title, F.text)
@@ -235,11 +299,10 @@ async def title(message: Message, state: FSMContext, db, stickers):
     title = message.text.strip()
     data = await state.get_data()
     records = [await db.emoji(message.from_user.id, eid) for eid in data["ids"]]
-    name = await stickers.create(message.from_user.id, title, records)
-    await state.clear()
-    await message.answer(
-        f"✅ Telegram подтвердил создание набора.\nhttps://t.me/addemoji/{name}", reply_markup=home()
-    )
+    async with operation(message, "Публикация набора") as status:
+        name = await stickers.create(message.from_user.id, title, records)
+        await state.clear()
+        await status.edit_text(ui.published(name), parse_mode="HTML", reply_markup=home())
 
 
 @router.callback_query(F.data.startswith("add:"))
@@ -247,10 +310,9 @@ async def add(call: CallbackQuery, db, stickers):
     await call.answer("Добавляю…")
     _, pid, eid, kind = call.data.split(":")
     records = await selected(db, call.from_user.id, int(eid), kind)
-    name = await stickers.add(call.from_user.id, int(pid), records)
-    await call.message.answer(
-        f"✅ Добавление подтверждено Telegram.\nhttps://t.me/addemoji/{name}", reply_markup=home()
-    )
+    async with operation(call.message, "Добавление в набор") as status:
+        name = await stickers.add(call.from_user.id, int(pid), records)
+        await status.edit_text(ui.published(name, added=True), parse_mode="HTML", reply_markup=home())
 
 
 @router.callback_query(F.data.startswith("pack:"))
@@ -270,7 +332,8 @@ async def pack_view(call: CallbackQuery, stickers):
         rows.append([("Далее →", f"pack:{pid}:{page + 1}")])
     rows.extend([[("Переименовать", f"rename:{pid}")], [("Мои наборы", "packs")]])
     await call.message.answer(
-        f"{live.title} · {len(live.stickers)}/200\nhttps://t.me/addemoji/{pack['name']}",
+        ui.pack(live.title, len(live.stickers), pack["name"]),
+        parse_mode="HTML",
         reply_markup=keyboard(rows),
     )
 
@@ -289,10 +352,13 @@ async def item(call: CallbackQuery, stickers):
     await stickers.bot.download(sticker.file_id, destination=data)
     await call.message.answer_document(
         BufferedInputFile(data.getvalue(), filename="emoji.webp"),
-        caption="Удалить этот эмодзи из набора?",
+        caption=ui.notice(
+            "Удалить эмодзи?", "Он будет удалён из набора. Сохранённый PNG останется в истории.", "error"
+        ),
+        parse_mode="HTML",
         reply_markup=keyboard(
             [
-                [("Да, удалить", f"delete:{pid}:{index}:{sticker.file_unique_id}")],
+                [("Удалить эмодзи", f"delete:{pid}:{index}:{sticker.file_unique_id}", "danger")],
                 [("Назад", f"pack:{pid}:0")],
             ]
         ),
@@ -303,10 +369,13 @@ async def item(call: CallbackQuery, stickers):
 async def delete(call: CallbackQuery, stickers):
     await call.answer()
     _, pid, index, unique = call.data.split(":")
-    await stickers.delete(call.from_user.id, int(pid), int(index), unique)
-    await call.message.answer(
-        "✅ Удаление подтверждено.", reply_markup=keyboard([[("Открыть набор", f"pack:{pid}:0")]])
-    )
+    async with operation(call.message, "Удаление эмодзи") as status:
+        await stickers.delete(call.from_user.id, int(pid), int(index), unique)
+        await status.edit_text(
+            ui.notice("Эмодзи удалён"),
+            parse_mode="HTML",
+            reply_markup=keyboard([[("Открыть набор", f"pack:{pid}:0")]]),
+        )
 
 
 @router.callback_query(F.data.startswith("rename:"))
@@ -316,7 +385,11 @@ async def rename(call: CallbackQuery, state: FSMContext, db, bot):
     await state.clear()
     await state.set_state(Flow.rename)
     await state.update_data(pid=int(call.data.split(":")[1]))
-    await call.message.answer("Введите новое название (1–64 символа).", reply_markup=cancel())
+    await call.message.answer(
+        ui.notice("Название набора", "Введи новое название: от 1 до 64 символов.", "packs"),
+        parse_mode="HTML",
+        reply_markup=cancel(),
+    )
 
 
 @router.message(Flow.rename, F.text)
@@ -324,12 +397,12 @@ async def rename_title(message: Message, state: FSMContext, stickers):
     data = await state.get_data()
     await stickers.rename(message.from_user.id, data["pid"], message.text.strip())
     await state.clear()
-    await message.answer("✅ Название обновлено.", reply_markup=home())
+    await message.answer(ui.notice("Название обновлено"), parse_mode="HTML", reply_markup=home())
 
 
 @router.message()
 async def fallback(message: Message):
-    await message.answer("Отправьте фотографию или выберите действие.", reply_markup=home())
+    await message.answer(ui.home(), parse_mode="HTML", reply_markup=home())
 
 
 @router.callback_query()
@@ -359,12 +432,21 @@ async def on_error(event: ErrorEvent):
         text = "Не удалось обработать запрос. Попробуйте другое фото или режим без удаления фона."
     # Exception strings from HTTP clients can contain the token. Log class, not raw URLs.
     logger.error("Request failed: %s", type(exc).__name__)
+    if event.update.callback_query:
+        try:
+            await event.update.callback_query.answer("Не удалось выполнить действие")
+        except TelegramAPIError:
+            pass  # The callback may already have been acknowledged or expired.
     message = event.update.message or (
         event.update.callback_query.message if event.update.callback_query else None
     )
     if message:
         try:
-            await message.answer(text, reply_markup=home())
+            await message.answer(
+                ui.notice("Не удалось выполнить действие", text, "error"),
+                parse_mode="HTML",
+                reply_markup=home(),
+            )
         except TelegramAPIError:
             logger.warning("Could not deliver error notification")
     return True
