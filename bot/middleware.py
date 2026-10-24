@@ -1,4 +1,6 @@
+import asyncio
 import logging
+import time
 from collections import Counter
 
 from aiogram import BaseMiddleware
@@ -54,6 +56,36 @@ class VisualFallback(BaseRequestMiddleware):
 
 
 logger = logging.getLogger(__name__)
+
+
+class AlbumMiddleware(BaseMiddleware):
+    """Collect a media group before FSM isolation serializes its individual updates."""
+
+    def __init__(self, delay=1.0):
+        self.delay = delay
+        self.groups = {}
+
+    async def __call__(self, handler, event, data):
+        message = event.message
+        if not message or not message.media_group_id:
+            return await handler(event, data)
+        key = (message.chat.id, message.from_user.id, message.media_group_id)
+        if key in self.groups:
+            group = self.groups[key]
+            group["messages"][message.message_id] = message
+            group["updated"] = time.monotonic()
+            return
+        group = {"messages": {message.message_id: message}, "updated": time.monotonic()}
+        self.groups[key] = group
+        try:
+            while True:
+                await asyncio.sleep(self.delay)
+                if time.monotonic() - group["updated"] >= self.delay:
+                    break
+            data["album_messages"] = sorted(group["messages"].values(), key=lambda item: item.message_id)
+        finally:
+            self.groups.pop(key, None)
+        return await handler(event, data)
 
 
 class AdmissionMiddleware(BaseMiddleware):

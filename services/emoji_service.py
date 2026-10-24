@@ -59,6 +59,7 @@ class EmojiService:
 
     async def cleanup(self):
         cutoff = time.time() - self.settings.retention_days * 86400
+        await self.db.execute("DELETE FROM photo_albums WHERE created < ?", (cutoff,))
         await self.db.execute("DELETE FROM emojis WHERE created < ?", (cutoff,))
         records = await self.db.rows("SELECT source,result FROM emojis")
         referenced = {row[k] for row in records for k in ("source", "result")}

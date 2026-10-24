@@ -104,8 +104,9 @@ async def confirm_import(call: CallbackQuery, state: FSMContext, importer, db, b
     confirmation = rows[0]
     pack = await importer.inspect("https://t.me/addstickers/" + confirmation["source"])
     await state.clear()
-    await state.update_data(import_source=confirmation["source"], split=bool(confirmation["split"]),
-                            count=len(pack.stickers))
+    await state.update_data(
+        import_source=confirmation["source"], split=bool(confirmation["split"]), count=len(pack.stickers)
+    )
     from bot.handlers.pack_creation import ask_title
 
     await ask_title(call.message, state)
@@ -145,10 +146,23 @@ async def save_video(uid, raw, suffix, emojis, video_emoji, start=0, duration=3,
 
 @router.message(F.photo | F.document | F.video | F.animation)
 async def upload(
-    message: Message, state: FSMContext, db, emojis, settings, bot, instant, video_emoji, pack_manager
+    message: Message,
+    state: FSMContext,
+    db,
+    emojis,
+    settings,
+    bot,
+    instant,
+    video_emoji,
+    pack_manager,
+    photo_albums=None,
+    album_messages=None,
 ):
     if await state.get_state() in {Flow.title.state, Flow.rename.state, Flow.confirm_pack.state}:
         raise ValueError("Введи название или нажми /cancel.")
+    if album_messages and photo_albums:
+        await photo_albums.create(album_messages)
+        return
     file = message.photo[-1] if message.photo else message.animation or message.video or message.document
     if file.file_size is None or file.file_size > settings.max_file_mb * 1024**2:
         raise ValueError(f"Максимальный размер файла — {settings.max_file_mb} МиБ.")
@@ -218,6 +232,12 @@ async def upload(
     await message.answer_document(
         FSInputFile(record["result"]), caption="100 × 100 · VP9 WEBM" if animated else "100 × 100 · PNG"
     )
+
+
+@router.callback_query(F.data.startswith("albumretry:"))
+async def retry_album(call: CallbackQuery, photo_albums):
+    await call.answer("Повторяю неудачные фото…")
+    await photo_albums.resume(call.from_user.id, int(call.data.split(":")[1]))
 
 
 @router.callback_query(F.data.startswith("watch:"))

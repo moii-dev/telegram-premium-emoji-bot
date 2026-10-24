@@ -24,6 +24,12 @@ class Database:
                 source TEXT NOT NULL, result TEXT NOT NULL, options TEXT NOT NULL,
                 batch TEXT, created REAL NOT NULL);
             CREATE INDEX IF NOT EXISTS history_idx ON emojis(user_id, id DESC);
+            CREATE INDEX IF NOT EXISTS album_idx ON emojis(user_id, batch, id);
+            CREATE TABLE IF NOT EXISTS photo_albums (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, bot_id INTEGER NOT NULL,
+                media_group TEXT NOT NULL, chat_id INTEGER NOT NULL, message_id INTEGER NOT NULL,
+                payload TEXT NOT NULL, created REAL NOT NULL,
+                UNIQUE(user_id, bot_id, chat_id, media_group));
             CREATE TABLE IF NOT EXISTS packs (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL REFERENCES users(id),
                 name TEXT NOT NULL UNIQUE, title TEXT NOT NULL, bot_id INTEGER NOT NULL);

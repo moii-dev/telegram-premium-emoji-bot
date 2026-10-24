@@ -17,7 +17,7 @@ from bot import emoji, keyboards
 from bot.handlers.extensions import router as extensions_router
 from bot.handlers.main import router
 from bot.handlers.pack_creation import router as pack_creation_router
-from bot.middleware import AdmissionMiddleware, FloodRetry, VisualFallback
+from bot.middleware import AdmissionMiddleware, AlbumMiddleware, FloodRetry, VisualFallback
 from bot.states.storage import SQLiteStorage
 from config.settings import Settings
 from database.repository import Database
@@ -27,6 +27,7 @@ from services.emoji_pack_manager import EmojiPackManager
 from services.emoji_service import EmojiService
 from services.image_processor import ImageProcessor
 from services.instant_emoji import InstantEmoji
+from services.photo_album import PhotoAlbum
 from services.sticker_converter import StickerConverter
 from services.sticker_pack_importer import StickerPackImporter
 from services.sticker_service import StickerService
@@ -66,6 +67,7 @@ async def main():
             stickers=stickers,
             settings=settings,
             instant=InstantEmoji(emojis),
+            photo_albums=PhotoAlbum(bot, db, InstantEmoji(emojis), settings),
             video_emoji=video,
             pack_manager=EmojiPackManager(stickers),
             batch_processor=batch,
@@ -73,6 +75,7 @@ async def main():
         )
         # Register outside built-in FSM middleware to bound tasks waiting on per-user locks.
         dp.update.outer_middleware(AdmissionMiddleware(settings.max_pending_jobs))
+        dp.update.outer_middleware(AlbumMiddleware())
         dp.update.outer_middleware(dp.fsm)
         dp.include_router(pack_creation_router)
         dp.include_router(extensions_router)
