@@ -1,0 +1,19 @@
+{
+  "snapshot": "C:\\Users\\moiiu\\Desktop\\Project\\premium bot\\reports\\docker-backup\\linux-data-20261024-222714",
+  "integrity": "ok",
+  "changed_fields": 42,
+  "missing_referenced_files": 0,
+  "counts": {
+    "users": 4,
+    "emojis": 21,
+    "packs": 6,
+    "fsm": 4,
+    "pending_packs": 0,
+    "migrations": 1,
+    "default_packs": 1,
+    "publications": 1,
+    "import_jobs": 2,
+    "import_confirmations": 1,
+    "sticker_uploads": 7
+  }
+}

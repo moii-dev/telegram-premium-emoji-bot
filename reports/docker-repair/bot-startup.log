@@ -1,0 +1,17 @@
+bot-1  | 2026-10-24 19:33:57,198 INFO bot.emoji: Verified 8 adaptive UI emoji
+bot-1  | 2026-10-24 19:33:57,337 INFO aiogram.dispatcher: Start polling
+bot-1  | 2026-10-24 19:33:57,447 INFO aiogram.dispatcher: Run polling for bot @CreatePremiumEmojiBot id=8441946227 - 'Создать премиум эмодзи из фото'
+bot-1  | 2026-10-24 19:33:58,076 INFO aiogram.event: Update id=55243456 is handled. Duration 516 ms by bot id=8441946227
+bot-1  | 2026-10-24 19:34:02,319 INFO aiogram.event: Update id=55243457 is handled. Duration 262 ms by bot id=8441946227
+bot-1  | 2026-10-24 19:34:03,577 INFO aiogram.event: Update id=55243458 is handled. Duration 318 ms by bot id=8441946227
+bot-1  | 2026-10-24 19:34:15,354 INFO aiogram.event: Update id=55243459 is handled. Duration 299 ms by bot id=8441946227
+bot-1  | 2026-10-24 19:34:30,087 INFO aiogram.event: Update id=55243460 is handled. Duration 332 ms by bot id=8441946227
+bot-1  | 2026-10-24 19:34:34,136 INFO aiogram.event: Update id=55243461 is handled. Duration 452 ms by bot id=8441946227
+bot-1  | 2026-10-24 19:34:46,411 INFO aiogram.event: Update id=55243462 is handled. Duration 335 ms by bot id=8441946227
+bot-1  | 2026-10-24 19:34:51,203 INFO aiogram.event: Update id=55243463 is handled. Duration 337 ms by bot id=8441946227
+bot-1  | 2026-10-24 19:34:58,645 INFO aiogram.event: Update id=55243464 is handled. Duration 153 ms by bot id=8441946227
+bot-1  | 2026-10-24 19:35:01,048 INFO aiogram.event: Update id=55243465 is handled. Duration 652 ms by bot id=8441946227
+bot-1  | 2026-10-24 19:35:07,049 INFO aiogram.event: Update id=55243466 is handled. Duration 116 ms by bot id=8441946227
+bot-1  | 2026-10-24 19:35:07,781 INFO aiogram.event: Update id=55243467 is handled. Duration 112 ms by bot id=8441946227
+bot-1  | 2026-10-24 19:35:18,529 INFO aiogram.event: Update id=55243468 is handled. Duration 110 ms by bot id=8441946227
+bot-1  | 2026-10-24 19:35:49,053 INFO aiogram.event: Update id=55243469 is handled. Duration 321 ms by bot id=8441946227

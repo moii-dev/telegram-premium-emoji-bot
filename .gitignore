@@ -4,6 +4,7 @@
 .runtime/
 .uv-cache/
 data/
+reports/docker-backup/
 __pycache__/
 .pytest_cache/
 .pytest-local/

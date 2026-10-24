@@ -5,6 +5,7 @@
 .runtime
 .uv-cache
 data
+reports/docker-backup
 tests
 __pycache__
 .pytest_cache
