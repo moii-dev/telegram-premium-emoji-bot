@@ -16,6 +16,7 @@ from aiogram.types import BotCommand
 from bot import emoji, keyboards
 from bot.handlers.extensions import router as extensions_router
 from bot.handlers.main import router
+from bot.handlers.pack_creation import router as pack_creation_router
 from bot.middleware import AdmissionMiddleware, FloodRetry, VisualFallback
 from bot.states.storage import SQLiteStorage
 from config.settings import Settings
@@ -73,6 +74,7 @@ async def main():
         # Register outside built-in FSM middleware to bound tasks waiting on per-user locks.
         dp.update.outer_middleware(AdmissionMiddleware(settings.max_pending_jobs))
         dp.update.outer_middleware(dp.fsm)
+        dp.include_router(pack_creation_router)
         dp.include_router(extensions_router)
         dp.include_router(router)
         await bot.set_my_commands(

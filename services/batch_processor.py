@@ -18,6 +18,7 @@ from aiogram.types import FSInputFile, InputSticker
 
 from bot import templates as ui
 from bot.keyboards import keyboard
+from services.pack_naming import pack_title, technical_name
 from utils.files import LimitedBuffer
 
 logger = logging.getLogger(__name__)
@@ -84,12 +85,11 @@ class BatchProcessor:
         digest = hashlib.sha256(
             f"{self.bot.id}:{job['user_id']}:{job['source']}:{part}".encode()
         ).hexdigest()[:24]
-        suffix = f"_by_{self.username}"
-        return ("import" + digest)[: 64 - len(suffix)] + suffix
+        return technical_name(self.username, digest=digest, prefix="import")
 
     async def publish(self, job, item, part, payload):
         name = self.pack_name(job, part)
-        title = (payload["title"] + (f" · {part + 1}" if len(payload["items"]) > 200 else ""))[:64]
+        title = pack_title(payload["title"], self.username, part + 1 if len(payload["items"]) > 200 else None)
         sticker = InputSticker(sticker=item["upload"], format=item["kind"], emoji_list=[item["emoji"]])
 
         async def mutate():

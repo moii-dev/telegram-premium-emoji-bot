@@ -149,7 +149,7 @@ async def preset(call: CallbackQuery, db):
 @router.message(F.photo | F.document)
 async def upload(message: Message, state: FSMContext, db, emojis, settings, bot):
     current = await state.get_state()
-    if current in {Flow.title.state, Flow.rename.state}:
+    if current in {Flow.title.state, Flow.rename.state, Flow.confirm_pack.state}:
         await message.answer(
             ui.notice("Ожидается название", "Введи название или нажми /cancel.", "packs"), parse_mode="HTML"
         )
@@ -301,29 +301,10 @@ async def new_pack(call: CallbackQuery, state: FSMContext, db):
     _, eid, kind = call.data.split(":")
     records = await selected(db, call.from_user.id, int(eid), kind)
     await state.clear()
-    await state.set_state(Flow.title)
     await state.update_data(ids=[r["id"] for r in records])
-    await call.message.answer(
-        ui.notice("Новый набор", "Введи название: от 1 до 64 символов.", "packs"),
-        parse_mode="HTML",
-        reply_markup=cancel(),
-    )
+    from bot.handlers.pack_creation import ask_title
 
-
-@router.message(Flow.title, F.text)
-async def title(message: Message, state: FSMContext, db, stickers, pack_manager=None):
-    title = message.text.strip()
-    data = await state.get_data()
-    records = [await db.emoji(message.from_user.id, eid) for eid in data["ids"]]
-    async with operation(message, "Публикация набора") as status:
-        name = await stickers.create(message.from_user.id, title, records)
-        if pack_manager and await pack_manager.default(message.from_user.id) is None:
-            created = next(
-                p for p in await db.packs(message.from_user.id, stickers.bot.id) if p["name"] == name
-            )
-            await pack_manager.set_default(message.from_user.id, created["id"])
-        await state.clear()
-        await status.edit_text(ui.published(name), parse_mode="HTML", reply_markup=home())
+    await ask_title(call.message, state)
 
 
 @router.callback_query(F.data.startswith("add:"))
@@ -422,7 +403,11 @@ async def rename(call: CallbackQuery, state: FSMContext, db, bot):
     await state.set_state(Flow.rename)
     await state.update_data(pid=int(call.data.split(":")[1]))
     await call.message.answer(
-        ui.notice("Название набора", "Введи новое название: от 1 до 64 символов.", "packs"),
+        ui.notice(
+            "Название набора",
+            "Введи новое название. Username бота будет добавлен автоматически; максимум 64 символа вместе с ним.",
+            "packs",
+        ),
         parse_mode="HTML",
         reply_markup=cancel(),
     )

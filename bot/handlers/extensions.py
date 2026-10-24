@@ -66,7 +66,9 @@ async def set_pack(call: CallbackQuery, pack_manager):
 
 
 @router.message(F.text.regexp(r"^(?:https?://)?(?:t\.me|telegram\.me)/addstickers/"))
-async def inspect_pack(message: Message, importer, db):
+async def inspect_pack(message: Message, state: FSMContext, importer, db):
+    if await state.get_state() in {Flow.title.state, Flow.rename.state, Flow.confirm_pack.state}:
+        raise ValueError("Заверши выбор названия и подтверждение или нажми /cancel.")
     pack = await importer.inspect(message.text)
     types = {"animated" if s.is_animated else "video" if s.is_video else "static" for s in pack.stickers}
     split = len(pack.stickers) > 200
@@ -91,7 +93,7 @@ async def inspect_pack(message: Message, importer, db):
 
 
 @router.callback_query(F.data.startswith("importyes:"))
-async def confirm_import(call: CallbackQuery, importer, db, batch_processor):
+async def confirm_import(call: CallbackQuery, state: FSMContext, importer, db, batch_processor):
     await call.answer()
     rows = await db.rows(
         "SELECT * FROM import_confirmations WHERE id=? AND user_id=?",
@@ -100,25 +102,13 @@ async def confirm_import(call: CallbackQuery, importer, db, batch_processor):
     if not rows:
         raise ValueError("Подтверждение недоступно. Отправьте ссылку ещё раз.")
     confirmation = rows[0]
-    jid = await importer.enqueue(
-        call.from_user.id,
-        confirmation["source"],
-        call.message.chat.id,
-        call.message.message_id,
-        permission=True,
-        split=bool(confirmation["split"]),
-    )
-    job = (await db.rows("SELECT * FROM import_jobs WHERE id=?", (jid,)))[0]
-    if job["status"] == "done":
-        import json
+    pack = await importer.inspect("https://t.me/addstickers/" + confirmation["source"])
+    await state.clear()
+    await state.update_data(import_source=confirmation["source"], split=bool(confirmation["split"]),
+                            count=len(pack.stickers))
+    from bot.handlers.pack_creation import ask_title
 
-        job.update(chat_id=call.message.chat.id, message_id=call.message.message_id)
-        await batch_processor.progress(job, json.loads(job["payload"]), final=True)
-        return
-    await call.message.edit_text(
-        ui.notice("Создание набора Premium Emoji", f"Операция #{jid} в очереди."),
-        reply_markup=keyboard([[("Отменить создание", f"importcancel:{jid}", "danger")]]),
-    )
+    await ask_title(call.message, state)
 
 
 @router.callback_query(F.data.startswith("importcancel:"))
@@ -157,7 +147,7 @@ async def save_video(uid, raw, suffix, emojis, video_emoji, start=0, duration=3,
 async def upload(
     message: Message, state: FSMContext, db, emojis, settings, bot, instant, video_emoji, pack_manager
 ):
-    if await state.get_state() in {Flow.title.state, Flow.rename.state}:
+    if await state.get_state() in {Flow.title.state, Flow.rename.state, Flow.confirm_pack.state}:
         raise ValueError("Введи название или нажми /cancel.")
     file = message.photo[-1] if message.photo else message.animation or message.video or message.document
     if file.file_size is None or file.file_size > settings.max_file_mb * 1024**2:

@@ -6,6 +6,8 @@ from pathlib import Path
 from aiogram.exceptions import TelegramBadRequest, TelegramNetworkError, TelegramServerError
 from aiogram.types import FSInputFile, InputSticker
 
+from services.pack_naming import pack_title, technical_name
+
 
 class StickerService:
     def __init__(self, bot, db, username):
@@ -53,11 +55,11 @@ class StickerService:
         return sticker.model_copy(update={"sticker": uploaded["file_id"]}), uploaded["file_unique_id"]
 
     async def create(self, uid, title, records):
+        title = pack_title(title, self.username)
         if not 1 <= len(title) <= 64 or not 1 <= len(records) <= 50:
             raise ValueError("Название: 1–64 символа; новый набор: 1–50 эмодзи.")
-        suffix = f"_by_{self.username}"
         fingerprint = json.dumps([self.bot.id, uid, title, [r["result"] for r in records]]).encode()
-        name = ("emoji" + hashlib.sha256(fingerprint).hexdigest()[:24])[: 64 - len(suffix)] + suffix
+        name = technical_name(self.username, fingerprint)
         await self.reconcile(uid)
         known = await self.db.rows(
             "SELECT name FROM packs WHERE user_id=? AND bot_id=? AND name=?", (uid, self.bot.id, name)
@@ -177,6 +179,7 @@ class StickerService:
         await self.db.execute("DELETE FROM publications WHERE user_id=? AND pack_id=?", (uid, pid))
 
     async def rename(self, uid, pid, title):
+        title = pack_title(title, self.username)
         if not 1 <= len(title) <= 64:
             raise ValueError("Название должно содержать 1–64 символа.")
         pack, _ = await self.get(uid, pid)

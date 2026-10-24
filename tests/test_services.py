@@ -130,7 +130,7 @@ async def test_add_capacity_partial_errors_and_rename(db):
     await db.save_pack(1, "a_by_test_bot", "Title", 123)
     pack = (await db.packs(1, 123))[0]
     await service.rename(1, pack["id"], "New title")
-    assert (await db.packs(1, 123))[0]["title"] == "New title"
+    assert (await db.packs(1, 123))[0]["title"] == "New title | @test_bot"
     bot.get_sticker_set.return_value.stickers = [object()] * 200
     with pytest.raises(ValueError, match="200"):
         await service.add(1, pack["id"], [{"result": "file.png"}])
