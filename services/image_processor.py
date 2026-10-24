@@ -9,35 +9,39 @@ from PIL import Image, ImageEnhance, ImageFilter, ImageOps, UnidentifiedImageErr
 
 @dataclass(frozen=True)
 class Options:
-    mode: str = "auto"
-    remove_bg: bool = True
+    mode: str = "keep"
+    remove_bg: bool = False
     outline: str = "white"
     thickness: int = 0
-    padding: int = 5
+    padding: int = 0
     scale: float = 1.0
+    layout: str = "pad"
 
     def __post_init__(self):
-        if self.mode not in {"auto", "keep", "outline", "meme", "manual"}:
+        if self.mode not in {"auto", "keep", "remove", "outline", "meme", "manual"}:
             raise ValueError("Неизвестный режим.")
         if self.outline not in {"white", "black"} or not 0 <= self.thickness <= 5:
             raise ValueError("Неверная обводка.")
         if not 0 <= self.padding <= 20 or not 0.5 <= self.scale <= 1.5:
             raise ValueError("Неверные масштаб или отступы.")
+        if self.layout not in {"pad", "crop"}:
+            raise ValueError("Выберите поля или обрезку.")
 
     def dict(self):
         return asdict(self)
 
 
 PRESETS = {
-    "auto": Options(),
-    "keep": Options(mode="keep", remove_bg=False),
-    "outline": Options(mode="outline", thickness=2),
+    "auto": Options(mode="auto"),
+    "keep": Options(),
+    "remove": Options(mode="remove", remove_bg=True, padding=5),
+    "outline": Options(mode="outline", thickness=2, padding=5),
     "meme": Options(mode="meme", padding=1),
 }
 
 
 class ImageProcessor:
-    VERSION = "4"
+    VERSION = "5"
 
     def __init__(self, remover, max_pixels=24_000_000):
         self.remover = remover
@@ -102,9 +106,14 @@ class ImageProcessor:
         bbox = alpha.point(lambda a: 255 if a > 8 else 0).getbbox()
         if bbox is None:
             raise ValueError("Объект не найден. Попробуйте режим без удаления фона.")
-        image = image.crop(bbox)
+        if options.remove_bg or options.mode == "meme":
+            image = image.crop(bbox)
+        if options.layout == "crop":
+            side = min(image.size)
+            left, top = (image.width - side) // 2, (image.height - side) // 2
+            image = image.crop((left, top, left + side, top + side))
         # Oversampling keeps strokes and alpha edges smooth at emoji scale.
-        factor = 4
+        factor = 4 if options.thickness or options.remove_bg or options.mode == "meme" else 1
         room = 100 - 2 * (options.padding + options.thickness)
         ratio = room * factor * options.scale / max(image.size)
         image = image.resize(
@@ -112,21 +121,40 @@ class ImageProcessor:
             Image.Resampling.LANCZOS,
         )
         original_alpha = image.getchannel("A")
-        image = ImageEnhance.Color(image).enhance(1.06)
-        image = image.filter(ImageFilter.UnsharpMask(radius=1.2, percent=115, threshold=3))
+        if options.remove_bg or options.mode == "meme":
+            image = ImageEnhance.Color(image).enhance(1.06)
+            image = image.filter(ImageFilter.UnsharpMask(radius=1.2, percent=115, threshold=3))
         image.putalpha(original_alpha)
-        canvas = Image.new("RGBA", (400, 400))
-        canvas.alpha_composite(image, ((400 - image.width) // 2, (400 - image.height) // 2))
+        size = 100 * factor
+        canvas = Image.new("RGBA", (size, size))
+        canvas.alpha_composite(image, ((size - image.width) // 2, (size - image.height) // 2))
         if options.thickness:
             mask = canvas.getchannel("A").filter(ImageFilter.MaxFilter(options.thickness * factor * 2 + 1))
             stroke = Image.new("RGBA", canvas.size, options.outline)
             stroke.putalpha(mask)
             stroke.alpha_composite(canvas)
             canvas = stroke
-        canvas = canvas.resize((100, 100), Image.Resampling.LANCZOS)
+        if factor != 1:
+            canvas = canvas.resize((100, 100), Image.Resampling.LANCZOS)
         result = io.BytesIO()
         canvas.save(result, "PNG", optimize=True)
         data = result.getvalue()
         if len(data) > 512 * 1024:
             raise ValueError("Готовое изображение превышает лимит 512 КиБ.")
         return data
+
+    def analyze(self, raw):
+        """Cheap, local suggestion only. Never run segmentation to make a recommendation."""
+        image = self.decode(raw)
+        rectangular = image.width != image.height
+        image.thumbnail((320, 320), Image.Resampling.LANCZOS)
+        if image.getextrema()[3][0] < 255:
+            suggestion = "Изображение уже содержит прозрачность. Рекомендую оставить оригинал."
+        else:
+            rgb = np.asarray(image.convert("RGB"), dtype=np.float32)
+            border = np.concatenate((rgb[0], rgb[-1], rgb[:, 0], rgb[:, -1]))
+            if float(border.std(axis=0).mean()) < 25:
+                suggestion = "Фон по краям выглядит однородным. Можно попробовать удаление фона."
+            else:
+                suggestion = "Фон содержит детали. Рекомендую оставить оригинал, чтобы сохранить композицию."
+        return rectangular, suggestion + " Это рекомендация: решение за вами; фон автоматически не удаляется."

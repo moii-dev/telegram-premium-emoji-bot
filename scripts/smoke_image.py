@@ -19,12 +19,13 @@ def main():
     raw = io.BytesIO()
     Image.fromarray(astronaut()).save(raw, "PNG")
     processor = ImageProcessor(BackgroundRemover("u2net"))
-    for mode in ("auto", "outline", "meme"):
+    for mode in ("keep", "auto", "remove", "outline", "meme"):
         path = root / f"{mode}.png"
         path.write_bytes(processor.process(raw.getvalue(), PRESETS[mode]))
         with Image.open(path) as result:
             assert result.size == (100, 100)
-            assert result.getchannel("A").getextrema()[0] == 0
+            if PRESETS[mode].remove_bg or PRESETS[mode].padding:
+                assert result.getchannel("A").getextrema()[0] < 255
             assert result.getchannel("A").getextrema()[1] > 0
         print(f"OK: {path}", flush=True)
 

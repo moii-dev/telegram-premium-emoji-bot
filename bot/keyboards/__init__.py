@@ -24,15 +24,18 @@ def cancel():
     return keyboard([[("Отмена / Главное меню", "home")]])
 
 
-def preview(eid, batch=False):
+def preview(eid, batch=False, rectangular=False):
     rows = [
         [("➕ Добавить в набор", f"choose:{eid}:one")],
         [("🎛 Изменить обработку", f"edit:{eid}")],
+        [("Оставить оригинал", f"apply:{eid}:keep"), ("Автоматический режим", f"apply:{eid}:auto")],
         [("✏️ Добавить обводку", f"apply:{eid}:stroke"), ("✂️ Удалить фон", f"apply:{eid}:remove")],
-        [("🔄 Создать заново", f"apply:{eid}:auto"), ("Другое фото", "new")],
+        [("🔄 Создать заново", f"apply:{eid}:keep"), ("Другое фото", "new")],
     ]
     if batch:
         rows.insert(1, [("📚 Весь альбом → в набор", f"choose:{eid}:batch")])
+    if rectangular:
+        rows.append([("Добавить поля", f"apply:{eid}:pad"), ("Обрезать до квадрата", f"apply:{eid}:crop")])
     rows.append([("Главное меню", "home")])
     return keyboard(rows)
 
@@ -40,7 +43,9 @@ def preview(eid, batch=False):
 def editor(eid, options):
     return keyboard(
         [
-            [("Авто", f"apply:{eid}:auto"), ("Сохранить фон", f"apply:{eid}:keep")],
+            [("Авто — рекомендация", f"apply:{eid}:auto"), ("Оставить оригинал", f"apply:{eid}:keep")],
+            [("Удалить фон", f"apply:{eid}:remove")],
+            [("Поля", f"apply:{eid}:pad"), ("Обрезка до квадрата", f"apply:{eid}:crop")],
             [("С обводкой", f"apply:{eid}:outline"), ("Мем / лицо", f"apply:{eid}:meme")],
             [(f"Удаление фона: {'вкл' if options.remove_bg else 'выкл'}", f"apply:{eid}:toggle")],
             [

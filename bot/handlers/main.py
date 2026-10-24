@@ -18,6 +18,8 @@ logger = logging.getLogger(__name__)
 
 HELP = (
     "Отправьте фото или статичный PNG/WEBP/JPEG как файл (так сохраняется прозрачность). "
+    "По умолчанию сохраняются фон, цвета и композиция. Удаление фона запускается только по вашему выбору. "
+    "Автоматический режим лишь рекомендует вариант. Для неквадратных фото доступны поля и обрезка. "
     "Можно отправить альбом до 10 фотографий: у каждого результата есть кнопка добавления всего альбома.\n\n"
     "Выберите обработку, затем добавьте результат в существующий или новый набор. "
     "Создание пустого набора невозможно: сначала нужен хотя бы один эмодзи. "
@@ -31,14 +33,24 @@ HELP = (
 )
 
 
-async def show(message, uid, eid, db, editing=False):
+async def show(message, uid, eid, db, editing=False, emojis=None):
     record = await db.emoji(uid, eid)
     opts = Options(**json.loads(record["options"]))
-    markup = editor(eid, opts) if editing else preview(eid, bool(record["batch"]))
+    rectangular, suggestion = await emojis.analyze(record) if emojis else (False, "")
+    detail = ""
+    if opts.mode == "auto":
+        detail += "\n" + suggestion
+    if rectangular:
+        detail += "\nФото неквадратное: выберите поля (всё фото) или центральную обрезку до квадрата."
+    mode = {"keep": "Оставить оригинал", "remove": "Удалить фон", "auto": "Авто — рекомендация"}.get(
+        opts.mode, opts.mode
+    )
+    markup = editor(eid, opts) if editing else preview(eid, bool(record["batch"]), rectangular)
     await message.answer_document(
         FSInputFile(record["result"], filename="emoji.png"),
         caption=f"Эмодзи #{eid} · 100×100 · PNG с альфа-каналом\n"
-        f"Режим: {opts.mode}. Готов для добавления в набор.",
+        f"Режим: {mode}. Фон: {'удаление включено' if opts.remove_bg else 'сохранён'}. "
+        f"Готов для добавления в набор.{detail}",
         reply_markup=markup,
     )
 
@@ -81,7 +93,7 @@ async def menu(call: CallbackQuery, state: FSMContext, db, bot, stickers):
             "Точные настройки доступны под готовым изображением.",
             reply_markup=keyboard(
                 [
-                    [("Авто", "preset:auto"), ("Сохранить фон", "preset:keep")],
+                    [("Авто — рекомендация", "preset:auto"), ("Оставить оригинал", "preset:keep")],
                     [("Обводка", "preset:outline"), ("Мем", "preset:meme")],
                     [("Меню", "home")],
                 ]
@@ -121,7 +133,7 @@ async def upload(message: Message, state: FSMContext, db, emojis, settings, bot)
     opts = Options(**await db.options(message.from_user.id))
     eid = await emojis.create(message.from_user.id, raw.getvalue(), opts, message.media_group_id)
     await status.edit_text("✅ Готово")
-    await show(message, message.from_user.id, eid, db)
+    await show(message, message.from_user.id, eid, db, emojis=emojis)
 
 
 @router.callback_query(F.data.startswith("history:"))
@@ -141,7 +153,7 @@ async def history(call: CallbackQuery, db):
 
 @router.callback_query(F.data.startswith("show:"))
 @router.callback_query(F.data.startswith("edit:"))
-async def open_image(call: CallbackQuery, db):
+async def open_image(call: CallbackQuery, db, emojis):
     await call.answer()
     await show(
         call.message,
@@ -149,6 +161,7 @@ async def open_image(call: CallbackQuery, db):
         int(call.data.split(":")[1]),
         db,
         editing=call.data.startswith("edit:"),
+        emojis=emojis,
     )
 
 
@@ -169,8 +182,9 @@ async def apply(call: CallbackQuery, db, emojis):
         opts = PRESETS[action]
     else:
         changes = {
-            "stroke": {"remove_bg": True, "thickness": 2},
-            "remove": {"remove_bg": True},
+            "stroke": {"thickness": 2},
+            "pad": {"layout": "pad"},
+            "crop": {"layout": "crop"},
             "toggle": {"remove_bg": not opts.remove_bg},
             "smaller": {"scale": max(0.5, round(opts.scale - 0.1, 1))},
             "bigger": {"scale": min(1.5, round(opts.scale + 0.1, 1))},
@@ -181,7 +195,7 @@ async def apply(call: CallbackQuery, db, emojis):
         }
         opts = replace(opts, mode="manual", **changes[action])
     result = await emojis.reprocess(call.from_user.id, int(eid), opts)
-    await show(call.message, call.from_user.id, result, db, editing=True)
+    await show(call.message, call.from_user.id, result, db, editing=True, emojis=emojis)
 
 
 async def selected(db, uid, eid, kind):

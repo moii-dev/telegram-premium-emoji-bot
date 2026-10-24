@@ -33,6 +33,11 @@ class Database:
                 name TEXT PRIMARY KEY, user_id INTEGER NOT NULL, title TEXT NOT NULL,
                 bot_id INTEGER NOT NULL, created REAL NOT NULL);
         """)
+        await self.conn.execute("CREATE TABLE IF NOT EXISTS migrations (name TEXT PRIMARY KEY)")
+        cursor = await self.conn.execute("INSERT OR IGNORE INTO migrations VALUES ('preserve_background_v2')")
+        if cursor.rowcount:
+            # Old defaults enabled segmentation without per-user consent. Reset them once.
+            await self.conn.execute("UPDATE users SET options='{}'")
         await self.conn.commit()
 
     @asynccontextmanager

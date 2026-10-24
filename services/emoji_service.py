@@ -52,6 +52,11 @@ class EmojiService:
         raw = await asyncio.to_thread(Path(record["source"]).read_bytes)
         return await self.create(uid, raw, options)
 
+    async def analyze(self, record):
+        raw = await asyncio.to_thread(Path(record["source"]).read_bytes)
+        async with self.slots:
+            return await asyncio.to_thread(self.processor.analyze, raw)
+
     async def cleanup(self):
         cutoff = time.time() - self.settings.retention_days * 86400
         await self.db.execute("DELETE FROM emojis WHERE created < ?", (cutoff,))

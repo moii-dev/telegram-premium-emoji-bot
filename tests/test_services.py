@@ -145,6 +145,20 @@ async def test_database_concurrent_users(db):
     assert len(await db.rows("SELECT * FROM emojis")) == 29
 
 
+async def test_legacy_defaults_reset_once_without_losing_history(db):
+    eid = await db.add_emoji(1, "source", "result", {"remove_bg": True})
+    await db.set_options(1, {"mode": "auto", "remove_bg": True})
+    await db.execute("DELETE FROM migrations WHERE name='preserve_background_v2'")
+    await db.close()
+    await db.open()
+    assert await db.options(1) == {}
+    assert (await db.emoji(1, eid))["source"] == "source"
+    await db.set_options(1, {"mode": "remove", "remove_bg": True})
+    await db.close()
+    await db.open()
+    assert (await db.options(1))["remove_bg"] is True
+
+
 async def test_delete_verifies_identity_and_telegram_result(db):
     bot = bot_mock()
     service = StickerService(bot, db, "test_bot")

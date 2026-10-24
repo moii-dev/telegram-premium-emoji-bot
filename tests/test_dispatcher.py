@@ -27,7 +27,6 @@ async def test_real_dispatch_start_upload_edit_and_foreign_history(db, tmp_path)
     settings = SimpleNamespace(
         data_dir=tmp_path, max_file_mb=1, max_concurrent_jobs=2, rembg_model="fake", retention_days=1
     )
-    await db.set_options(1, {"remove_bg": False})
     service = EmojiService(db, ImageProcessor(None), settings)
     stream = io.BytesIO()
     Image.new("RGB", (120, 80), "blue").save(stream, "PNG")
@@ -83,6 +82,23 @@ async def test_real_dispatch_start_upload_edit_and_foreign_history(db, tmp_path)
         record = (await db.history(1))[0]
         assert record["user_id"] == 1
         assert bot.session.make_request.call_args.args[1].__api_method__ == "sendDocument"
+        assert "сохранён" in bot.session.make_request.call_args.args[1].caption
+        buttons = bot.session.make_request.call_args.args[1].reply_markup.inline_keyboard
+        assert any(button.text == "Обрезать до квадрата" for row in buttons for button in row)
+        await dp.feed_update(
+            bot,
+            Update(
+                update_id=20,
+                callback_query=CallbackQuery(
+                    id="auto",
+                    from_user=user,
+                    chat_instance="test",
+                    data=f"apply:{record['id']}:auto",
+                    message=Message(message_id=20, date=datetime.now(UTC), chat=chat),
+                ),
+            ),
+        )
+        assert "решение за вами" in bot.session.make_request.call_args.args[1].caption
         await dp.feed_update(
             bot,
             Update(
@@ -96,7 +112,7 @@ async def test_real_dispatch_start_upload_edit_and_foreign_history(db, tmp_path)
                 ),
             ),
         )
-        assert len(await db.history(1)) == 2
+        assert len(await db.history(1)) == 3
         foreign = await db.add_emoji(2, "private-source", "private-result", {})
         await dp.feed_update(
             bot,

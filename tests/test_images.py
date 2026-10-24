@@ -1,4 +1,5 @@
 import io
+from dataclasses import replace
 
 import pytest
 from PIL import Image, ImageDraw
@@ -35,14 +36,14 @@ def test_modes_produce_telegram_emoji(mode):
         assert image.getpixel((0, 0))[3] == 0
         assert image.getchannel("A").getbbox() is not None
     assert len(result) < 512 * 1024
-    assert remover.calls == (mode != "keep")
+    assert remover.calls == (mode == "remove")
 
 
 def test_transparency_and_proportions():
     image = Image.new("RGBA", (300, 300))
     ImageDraw.Draw(image).rectangle((100, 50, 139, 249), fill="red")
     remover = FakeRemover()
-    result = ImageProcessor(remover).process(png(image), Options())
+    result = ImageProcessor(remover).process(png(image), Options(remove_bg=True))
     output = Image.open(io.BytesIO(result))
     bounds = output.getchannel("A").point(lambda a: 255 if a > 128 else 0).getbbox()
     x, y, r, b = bounds
@@ -92,3 +93,47 @@ def test_download_budget():
 def test_invalid_options():
     with pytest.raises(ValueError):
         Options(scale=3)
+
+
+@pytest.mark.parametrize("format", ["PNG", "JPEG", "WEBP"])
+def test_default_keeps_background_and_colors(format):
+    image = Image.new("RGB", (100, 100), (33, 99, 143))
+    ImageDraw.Draw(image).rectangle((0, 0, 9, 19), fill=(255, 20, 30))
+    data = io.BytesIO()
+    image.save(data, format)
+    remover = FakeRemover()
+    processor = ImageProcessor(remover)
+    expected = processor.decode(data.getvalue())
+    result = Image.open(io.BytesIO(processor.process(data.getvalue(), Options())))
+    assert result.tobytes() == expected.tobytes()
+    assert result.getchannel("A").getextrema() == (255, 255)
+    assert remover.calls == 0
+
+
+def test_default_preserves_transparent_composition():
+    image = Image.new("RGBA", (100, 100))
+    ImageDraw.Draw(image).rectangle((5, 10, 20, 25), fill="red")
+    result = Image.open(io.BytesIO(ImageProcessor(None).process(png(image), Options())))
+    assert result.getchannel("A").getbbox() == image.getchannel("A").getbbox()
+
+
+def test_auto_only_recommends_and_never_removes():
+    raw = png(Image.new("RGB", (200, 100), "orange"))
+    remover = FakeRemover()
+    processor = ImageProcessor(remover)
+    rectangular, recommendation = processor.analyze(raw)
+    assert rectangular and "решение за вами" in recommendation
+    assert processor.process(raw, PRESETS["auto"]) == processor.process(raw, PRESETS["keep"])
+    assert remover.calls == 0
+
+
+def test_padding_vs_center_crop_preserves_aspect_ratio():
+    image = Image.new("RGB", (200, 100), "blue")
+    ImageDraw.Draw(image).rectangle((0, 0, 49, 99), fill="red")
+    processor = ImageProcessor(None)
+    padded = Image.open(io.BytesIO(processor.process(png(image), Options())))
+    cropped = Image.open(io.BytesIO(processor.process(png(image), replace(Options(), layout="crop"))))
+    assert padded.getchannel("A").getbbox() == (0, 25, 100, 75)
+    assert padded.getpixel((0, 50)) == (255, 0, 0, 255)
+    assert cropped.getchannel("A").getbbox() == (0, 0, 100, 100)
+    assert cropped.getpixel((0, 50)) == (0, 0, 255, 255)
