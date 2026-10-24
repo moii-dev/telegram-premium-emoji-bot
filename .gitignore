@@ -10,4 +10,7 @@ __pycache__/
 .pytest-local/
 .ruff_cache/
 *.pyc
+reports/load-test/data/
+reports/load-test/media/
+reports/load-test/models/
 

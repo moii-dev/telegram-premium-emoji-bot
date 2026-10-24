@@ -73,11 +73,13 @@ class TaskQueueManager:
             (self.bot_id,),
         )
         for row in rows:
-            if row["status"] == "PROCESSING" and row["mutation_uncertain"]:
+            if time.time() - row["created_at"] > getattr(self.settings, "task_max_age_seconds", 86400):
+                await self.finish(row, "FAILED", "Срок ожидания задачи истёк. Отправьте файл снова.")
+            elif row["status"] == "PROCESSING" and row["mutation_uncertain"]:
                 await self.finish(
                     row, "FAILED", "Результат запроса Telegram неизвестен. Проверьте набор перед повтором."
                 )
-            elif row["input_file"] and not Path(row["input_file"]).is_file():
+            elif row["input_file"] and not row["input_file"].startswith("telegram:") and not Path(row["input_file"]).is_file():
                 await self.finish(row, "FAILED", "Исходный файл недоступен. Отправьте его снова.")
             elif row["status"] == "PROCESSING":
                 await self.db.execute(
@@ -85,6 +87,13 @@ class TaskQueueManager:
                 )
             elif row["available_at"] == 1e20:
                 await self.db.execute("UPDATE processing_tasks SET available_at=0 WHERE id=?", (row["id"],))
+        await self.cleanup_files()
+
+    async def cleanup_files(self):
+        from services.task_files import cleanup_scratch
+
+        active = await self.db.rows("SELECT id FROM processing_tasks WHERE status IN ('PENDING','PROCESSING')")
+        cleanup_scratch(self.settings, {row["id"] for row in active})
 
     async def enqueue(
         self,
@@ -98,6 +107,7 @@ class TaskQueueManager:
         input_file=None,
         ready=True,
     ):
+        payload = {**payload, "_storage_policy": 2}
         priority = priority or (
             Priority.HIGH
             if kind == TaskType.PHOTO
@@ -209,6 +219,9 @@ class TaskQueueManager:
             heavy = sum(row["task_type"] != TaskType.PHOTO for row, _ in self.running.values())
             light = len(self.running) - heavy
             for row in await self.pending():
+                if time.time() - row["created_at"] > getattr(self.settings, "task_max_age_seconds", 86400):
+                    await self.finish(row, "FAILED", "Срок ожидания задачи истёк. Отправьте файл снова.")
+                    continue
                 kind = row["task_type"]
                 if kind not in self.handlers or row["user_id"] in users or row["available_at"] > time.time():
                     continue
@@ -254,17 +267,26 @@ class TaskQueueManager:
                 logger.warning("Queue notification failed: %s", type(exc).__name__)
 
     async def finish(self, row, status, error=None):
-        await self.db.execute(
-            "UPDATE processing_tasks SET status=?,finished_at=?,error_message=?,progress=? WHERE id=?",
-            (status, time.time(), error, 100 if status == "COMPLETED" else row["progress"], row["id"]),
-        )
-        if row["task_type"] == TaskType.STICKER_PACK and status in {"FAILED", "CANCELLED"}:
-            payload = json.loads(row["payload"])
-            if "import_id" in payload:
-                await self.db.execute(
+        payload = json.loads(row["payload"])
+        async with self.db.transaction() as conn:
+            await conn.execute(
+                "UPDATE processing_tasks SET status=?,finished_at=?,error_message=?,progress=? WHERE id=?",
+                (status, time.time(), error, 100 if status == "COMPLETED" else row["progress"], row["id"]),
+            )
+            if row["task_type"] == TaskType.STICKER_PACK and status in {"FAILED", "CANCELLED"} and "import_id" in payload:
+                await conn.execute(
                     "UPDATE import_jobs SET status=? WHERE id=? AND status IN ('running','queued')",
                     ("failed" if status == "FAILED" else "cancelled", payload["import_id"]),
                 )
+            if payload.get("_storage_policy") == 2:
+                # Retain dedup/status and an import resume pointer, not the Update/FSM snapshot.
+                summary = {key: payload[key] for key in ("_storage_policy", "import_id") if key in payload}
+                await conn.execute(
+                    "UPDATE processing_tasks SET payload=?,input_file=NULL,output_file=NULL WHERE id=?",
+                    (json.dumps(summary), row["id"]),
+                )
+                await conn.execute("DELETE FROM task_results WHERE task_id=?", (row["id"],))
+        await self.cleanup_files()
         await self.signal(await self.get(row["id"]), status)
 
     async def execute(self, row):

@@ -116,7 +116,7 @@ class PhotoAlbum:
             if errors:
                 detail += "\nОшибки:\n" + "\n".join(errors)
                 rows.append([("Повторить неудачные", f"albumretry:{job['id']}", "primary")])
-            detail += "\nОригиналы и отдельные результаты доступны в истории."
+            detail += "\nРезультаты доступны в истории. Оригиналы на сервере не сохраняются."
             rows.append([("История", "history:0"), ("Меню", "home")])
         try:
             await self.bot.edit_message_text(
@@ -155,7 +155,7 @@ class PhotoAlbum:
                         item["file_id"], destination=buffer, timeout=self.settings.media_timeout
                     )
                     item["eid"] = await self.instant.create(
-                        job["user_id"], buffer.getvalue(), f"album:{job['id']}"
+                        job["user_id"], buffer.getvalue(), f"album:{job['id']}", source_file_id=item["file_id"]
                     )
             except Exception as exc:  # noqa: BLE001 - isolate individual photos
                 logger.warning("Album photo failed: %s", type(exc).__name__)

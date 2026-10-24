@@ -14,6 +14,11 @@ services:
     mem_limit: 3g
     cpus: 2.0
     pids_limit: 128
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 volumes:
   bot-data:
 

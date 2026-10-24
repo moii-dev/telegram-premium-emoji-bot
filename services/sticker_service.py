@@ -27,6 +27,12 @@ class StickerService:
         sticker = self.sticker(record)
         if "id" not in record:
             return sticker, None
+        remote = await self.db.rows(
+            "SELECT file_id,file_unique_id FROM emoji_media WHERE emoji_id=? AND bot_id=?",
+            (record["id"], self.bot.id),
+        )
+        if remote:
+            return sticker.model_copy(update={"sticker": remote[0]["file_id"]}), remote[0]["file_unique_id"]
         from services.batch_processor import retry
 
         digest = hashlib.sha256(Path(record["result"]).read_bytes()).hexdigest()

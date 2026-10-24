@@ -103,5 +103,6 @@ class StickerConverter:
                 convert_tgs if kind == "animated" else lambda data: self.processor.process(data, Options()),
                 raw,
             )
-        await asyncio.to_thread(target.write_bytes, result)
+        # Small output; finish the write before cancellation can remove its directory.
+        target.write_bytes(result)
         return target

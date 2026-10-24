@@ -58,7 +58,7 @@ async def main():
         keyboards.COLORED_BUTTONS = settings.colored_buttons
         await emoji.initialize(bot, settings.custom_emoji_enabled, settings.custom_emoji_set_name)
         processor = ImageProcessor(BackgroundRemover(settings.rembg_model), settings.max_image_pixels)
-        emojis = EmojiService(db, processor, settings)
+        emojis = EmojiService(db, processor, settings, bot=bot)
         stickers = StickerService(bot, db, me.username)
         video = VideoEmoji(settings)
         batch = BatchProcessor(bot, db, StickerConverter(processor, video), settings, me.username)

@@ -3,6 +3,8 @@ import json
 import math
 from pathlib import Path
 
+from services.task_files import spawn_process
+
 
 class VideoEmoji:
     def __init__(self, settings):
@@ -11,7 +13,7 @@ class VideoEmoji:
 
     async def command(self, *args):
         try:
-            process = await asyncio.create_subprocess_exec(
+            process = await spawn_process(
                 *map(str, args), stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
             )
         except FileNotFoundError as exc:

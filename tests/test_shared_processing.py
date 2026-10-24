@@ -163,32 +163,16 @@ async def test_abandoned_failure_is_retrieved_and_removed(db, tmp_path):
     assert await db.history(1) == []
 
 
-async def test_different_variants_share_one_source_write(db, tmp_path, monkeypatch):
+async def test_different_variants_never_write_originals(db, tmp_path, monkeypatch):
     service, raw = setup_service(db, tmp_path)
-    entered = asyncio.Event()
-    release = threading.Event()
-    loop = asyncio.get_running_loop()
-
-    def write(path, data):
-        if path.suffix == ".source":
-            loop.call_soon_threadsafe(entered.set)
-            if not release.wait(5):
-                raise TimeoutError("Test did not release source write")
-        atomic_write(path, data)
-
-    writer = Mock(side_effect=write)
+    writer = Mock(wraps=atomic_write)
     monkeypatch.setattr("services.emoji_service.atomic_write", writer)
-    tasks = [
-        asyncio.create_task(service.create(uid, raw, options))
-        for uid, options in ((1, Options()), (2, Options(layout="crop")))
-    ]
-    try:
-        await asyncio.wait_for(entered.wait(), 2)
-        assert len(service._inflight) == 2
-        assert len(service._source_tasks) == 1
-    finally:
-        release.set()
-    await asyncio.gather(*tasks)
-    assert sum(call.args[0].suffix == ".source" for call in writer.call_args_list) == 1
-    assert not service._source_tasks
+    await asyncio.gather(
+        service.create(1, raw, Options()),
+        service.create(2, raw, Options(layout="crop")),
+    )
+    assert len(writer.call_args_list) == 2
+    assert all(call.args[0].suffix == ".png" for call in writer.call_args_list)
+    assert all(call.args[1] != raw for call in writer.call_args_list)
+    assert not list(service.root.glob("*.source"))
     assert not service._inflight

@@ -26,13 +26,15 @@ async def test_real_dispatch_start_upload_edit_and_foreign_history(db, tmp_path)
     user = User(id=1, is_bot=False, first_name="Test")
     chat = Chat(id=1, type="private")
     settings = SimpleNamespace(
-        data_dir=tmp_path, max_file_mb=1, max_concurrent_jobs=2, rembg_model="fake", retention_days=1
+        data_dir=tmp_path, max_file_mb=1, max_concurrent_jobs=2, rembg_model="fake", retention_days=1,
+        media_timeout=60,
     )
-    service = EmojiService(db, ImageProcessor(None), settings)
+    bot.upload_sticker_file = AsyncMock(return_value=SimpleNamespace(file_id="output", file_unique_id="unique"))
+    service = EmojiService(db, ImageProcessor(None), settings, bot=bot)
     stream = io.BytesIO()
     Image.new("RGB", (120, 80), "blue").save(stream, "PNG")
 
-    async def download(file, destination):
+    async def download(file, destination, **kwargs):
         destination.write(stream.getvalue())
 
     bot.download = AsyncMock(side_effect=download)

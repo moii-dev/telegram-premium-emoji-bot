@@ -68,7 +68,7 @@ async def test_cache_and_retention(db, tmp_path):
     assert Path((await db.emoji(1, eid))["result"]).exists()
     await db.execute("UPDATE emojis SET created=0")
     await service.cleanup()
-    assert await db.history(1) == []
+    assert len(await db.history(1)) == 1
 
 
 def bot_mock():

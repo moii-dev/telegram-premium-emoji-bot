@@ -14,6 +14,14 @@ class Database:
     async def open(self):
         self.conn = await aiosqlite.connect(self.path)
         self.conn.row_factory = aiosqlite.Row
+        tables = await self.conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        names = {row[0] for row in await tables.fetchall()}
+        if names and ("emoji_media" not in names or "emoji_source_media" not in names):
+            # Online backup includes committed WAL content before schema/data changes.
+            label = "privacy" if "emoji_media" not in names else "source-media"
+            backup_path = str(self.path) + f".pre-{label}-{time.time_ns()}.bak"
+            async with aiosqlite.connect(backup_path) as backup:
+                await self.conn.backup(backup)
         await self.conn.executescript("""
             PRAGMA journal_mode=WAL;
             PRAGMA foreign_keys=ON;
@@ -25,6 +33,18 @@ class Database:
                 batch TEXT, created REAL NOT NULL);
             CREATE INDEX IF NOT EXISTS history_idx ON emojis(user_id, id DESC);
             CREATE INDEX IF NOT EXISTS album_idx ON emojis(user_id, batch, id);
+            CREATE TABLE IF NOT EXISTS emoji_media (
+                emoji_id INTEGER PRIMARY KEY REFERENCES emojis(id), bot_id INTEGER NOT NULL,
+                file_id TEXT NOT NULL, file_unique_id TEXT NOT NULL);
+            -- Telegram file_id of ORIGINAL uploads. emoji_media holds only finished results;
+            -- the two tables must never share identifiers.
+            CREATE TABLE IF NOT EXISTS emoji_source_media (
+                emoji_id INTEGER PRIMARY KEY REFERENCES emojis(id), bot_id INTEGER NOT NULL,
+                file_id TEXT NOT NULL, file_unique_id TEXT NOT NULL,
+                send_method TEXT NOT NULL, sha256 TEXT NOT NULL, size INTEGER NOT NULL,
+                suffix TEXT NOT NULL DEFAULT '', legacy_source TEXT NOT NULL,
+                verified_at REAL, migrated_at REAL NOT NULL);
+            CREATE INDEX IF NOT EXISTS source_media_legacy_idx ON emoji_source_media(legacy_source);
             CREATE TABLE IF NOT EXISTS photo_albums (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, bot_id INTEGER NOT NULL,
                 media_group TEXT NOT NULL, chat_id INTEGER NOT NULL, message_id INTEGER NOT NULL,
@@ -95,9 +115,11 @@ class Database:
         await self.user(uid)
         await self.execute("UPDATE users SET options=? WHERE id=?", (json.dumps(options), uid))
 
-    async def add_emoji(self, uid, source, result, options, batch=None):
+    async def add_emoji(self, uid, source, result, options, batch=None, media=None):
         from services.task_context import current_task
 
+        if not isinstance(source, str) or not isinstance(result, str):
+            raise TypeError("History stores media references, never binary media")
         await self.user(uid)
         context = current_task.get()
         if context:
@@ -110,12 +132,17 @@ class Database:
                 )
                 existing = await cursor.fetchone()
                 if existing:
+                    if media:
+                        await conn.execute("INSERT OR REPLACE INTO emoji_media VALUES (?,?,?,?)",
+                                           (existing["emoji_id"], *media))
                     return existing["emoji_id"]
                 cursor = await conn.execute(
                     "INSERT INTO emojis(user_id,source,result,options,batch,created) VALUES (?,?,?,?,?,?)",
                     (uid, source, result, json.dumps(options), batch, time.time()),
                 )
                 eid = cursor.lastrowid
+                if media:
+                    await conn.execute("INSERT OR REPLACE INTO emoji_media VALUES (?,?,?,?)", (eid, *media))
                 await conn.execute(
                     "INSERT INTO task_results VALUES (?,?,?)", (context["row"]["id"], key, eid)
                 )
@@ -124,15 +151,21 @@ class Database:
                     (source, result, context["row"]["id"]),
                 )
                 return eid
-        return await self.execute(
-            "INSERT INTO emojis(user_id,source,result,options,batch,created) VALUES (?,?,?,?,?,?)",
-            (uid, source, result, json.dumps(options), batch, time.time()),
-        )
+        async with self.transaction() as conn:
+            cursor = await conn.execute(
+                "INSERT INTO emojis(user_id,source,result,options,batch,created) VALUES (?,?,?,?,?,?)",
+                (uid, source, result, json.dumps(options), batch, time.time()),
+            )
+            if media:
+                await conn.execute("INSERT INTO emoji_media VALUES (?,?,?,?)", (cursor.lastrowid, *media))
+            return cursor.lastrowid
 
     async def emoji(self, uid, eid):
         rows = await self.rows("SELECT * FROM emojis WHERE id=? AND user_id=?", (eid, uid))
         if not rows:
             raise ValueError("Изображение не найдено или срок хранения истёк. Отправьте фото снова.")
+        if loader := getattr(self, "media_loader", None):
+            await loader(rows[0])
         return rows[0]
 
     async def history(self, uid, offset=0):

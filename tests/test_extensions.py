@@ -333,7 +333,8 @@ async def test_extensions_dispatch_photo_gif_and_trim(db, tmp_path, ffmpeg_setti
         return_value=Message(message_id=999, date=now, chat=chat, text="ok").as_(bot)
     )
     cfg = ffmpeg_settings
-    emojis = EmojiService(db, ImageProcessor(None), cfg)
+    bot.upload_sticker_file = AsyncMock(return_value=SimpleNamespace(file_id="output", file_unique_id="unique"))
+    emojis = EmojiService(db, ImageProcessor(None), cfg, bot=bot)
     manager = SimpleNamespace(add_default=AsyncMock(return_value=None))
     dp = Dispatcher(
         storage=SQLiteStorage(db),

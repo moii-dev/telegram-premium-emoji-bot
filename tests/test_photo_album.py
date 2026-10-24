@@ -128,7 +128,7 @@ async def test_album_retry_persists_results_and_only_downloads_failed(db, tmp_pa
         await restored.resume(1, job["id"])
 
 
-async def test_album_all_invalid_has_retry_without_publication_and_expires(db, tmp_path):
+async def test_album_all_invalid_has_retry_without_publication_and_preserves_history(db, tmp_path):
     service = album_service(db, tmp_path)
     invalid = message(1)
     invalid.photo = []
@@ -142,7 +142,7 @@ async def test_album_all_invalid_has_retry_without_publication_and_expires(db, t
     assert not any(b.startswith("choose:") for b in buttons)
     await db.execute("UPDATE photo_albums SET created=0")
     await service.instant.emojis.cleanup()
-    assert not await db.rows("SELECT * FROM photo_albums")
+    assert len(await db.rows("SELECT * FROM photo_albums")) == 1
 
 
 async def test_dispatch_album_reaches_upload_once_before_user_isolation(db, tmp_path):

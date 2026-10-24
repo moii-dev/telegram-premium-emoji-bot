@@ -139,7 +139,7 @@ async def test_real_queued_photo_and_album_use_subprocess_and_keep_all_items(db,
         rows = await db.rows("SELECT status,error_message FROM processing_tasks")
         assert all(row["status"] == "COMPLETED" for row in rows), rows
         assert len(await db.batch(1, "album:1")) == 2
-        assert not list((tmp_path / "scratch").iterdir())
+        assert not list((tmp_path / "scratch-v2").iterdir())
     finally:
         await close(bot, dp, queue)
 

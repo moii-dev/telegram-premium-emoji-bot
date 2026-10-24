@@ -56,4 +56,4 @@ async def test_cpu_cancellation_reaps_child_and_removes_temporary_files(tmp_path
     with pytest.raises(asyncio.CancelledError):
         await task
     assert processes[0].returncode is not None
-    assert not list((tmp_path / "scratch").iterdir())
+    assert not list((tmp_path / "scratch-v2").iterdir())

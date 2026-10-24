@@ -7,5 +7,5 @@ class InstantEmoji:
     def __init__(self, emojis):
         self.emojis = emojis
 
-    async def create(self, uid, raw, batch=None):
-        return await self.emojis.create(uid, raw, Options(layout="crop"), batch)
+    async def create(self, uid, raw, batch=None, source_file_id=None):
+        return await self.emojis.create(uid, raw, Options(layout="crop"), batch, source_file_id=source_file_id)

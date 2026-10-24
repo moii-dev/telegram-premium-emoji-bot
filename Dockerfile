@@ -11,6 +11,8 @@ COPY --chown=bot:bot config config
 COPY --chown=bot:bot services services
 COPY --chown=bot:bot database database
 COPY --chown=bot:bot utils utils
+COPY --chown=bot:bot scripts/__init__.py scripts/__init__.py
+COPY --chown=bot:bot scripts/migrate_sources.py scripts/migrate_sources.py
 USER bot
 CMD ["python", "-m", "bot"]
 

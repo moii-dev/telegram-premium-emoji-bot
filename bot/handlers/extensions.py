@@ -1,4 +1,3 @@
-import asyncio
 import hashlib
 from pathlib import Path
 
@@ -164,19 +163,19 @@ async def resume_import(call: CallbackQuery, db, bot, batch_processor):
     await call.answer("Операция продолжится с сохранённого места")
 
 
-async def save_video(uid, raw, suffix, emojis, video_emoji, start=0, duration=3, source_path=None):
+async def save_video(uid, raw, suffix, emojis, video_emoji, start=0, duration=3, source_path=None,
+                     source_file_id=None):
     digest = hashlib.sha256(raw).hexdigest()
-    source = Path(source_path) if source_path else emojis.root / (digest + suffix)
     result = emojis.root / (hashlib.sha256(f"{digest}:{start}:{duration}".encode()).hexdigest() + ".webm")
-    if not source.exists():
-        await asyncio.to_thread(atomic_write, source, raw)
     if not result.exists():
         with task_directory(emojis.settings) as directory:
+            source = Path(directory) / ("input" + suffix)
+            source.write_bytes(raw)
             target = await video_emoji.convert(source, Path(directory) / "emoji.webm", start, duration)
-            await asyncio.to_thread(atomic_write, result, Path(target).read_bytes())
-    source.touch()
+            atomic_write(result, Path(target).read_bytes())
     result.touch()
-    return await emojis.db.add_emoji(uid, str(source), str(result), {})
+    reference = "telegram:" + source_file_id if source_file_id else source_path or ""
+    return await emojis.save_result(uid, reference, result, {"source_suffix": suffix})
 
 
 @router.message(F.photo | F.document | F.video | F.animation)
@@ -233,14 +232,14 @@ async def upload(
         raw = buffer.getvalue()
     uid = message.from_user.id
     if animated:
-        # Save the source record first so even a failed/oversized conversion can be trimmed.
-        digest = hashlib.sha256(raw).hexdigest()
-        source = emojis.root / (digest + (suffix if suffix in {".gif", ".mp4", ".mov", ".webm"} else ".mp4"))
-        await asyncio.to_thread(atomic_write, source, raw)
+        suffix = suffix if suffix in {".gif", ".mp4", ".mov", ".webm"} else ".mp4"
         try:
-            eid = await save_video(uid, raw, source.suffix, emojis, video_emoji, source_path=str(source))
+            eid = await save_video(uid, raw, suffix, emojis, video_emoji, source_file_id=file.file_id)
         except (ValueError, TimeoutError):
-            eid = await db.add_emoji(uid, str(source), str(source), {"pending_video": True})
+            eid = await db.add_emoji(
+                uid, "telegram:" + file.file_id, "",
+                {"pending_video": True, "source_suffix": suffix},
+            )
             await status.edit_text(
                 ui.notice(
                     "Выберите короткий фрагмент",
@@ -250,7 +249,7 @@ async def upload(
             )
             return
     else:
-        eid = await instant.create(uid, raw, message.media_group_id)
+        eid = await instant.create(uid, raw, message.media_group_id, source_file_id=file.file_id)
     record = await db.emoji(uid, eid)
     try:
         name = await pack_manager.add_default(uid, eid)
@@ -314,16 +313,19 @@ async def clip_text(message: Message, state: FSMContext, db, emojis, video_emoji
     except ValueError as exc:
         raise ValueError("Введите два числа: начало и длительность, например 5 2.5.") from exc
     record = await db.emoji(message.from_user.id, (await state.get_data())["clip_eid"])
-    source = Path(record["source"])
+    suffix = await emojis.source_suffix(record)
+    raw = await emojis.source_bytes(record)
+    file_id = await emojis.source_file_id(record)
     eid = await save_video(
         message.from_user.id,
-        await asyncio.to_thread(source.read_bytes),
-        source.suffix,
+        raw,
+        suffix,
         emojis,
         video_emoji,
         start,
         duration,
-        str(source),
+        source_path=record["source"] if not file_id else None,
+        source_file_id=file_id,
     )
     await state.clear()
     result = await db.emoji(message.from_user.id, eid)

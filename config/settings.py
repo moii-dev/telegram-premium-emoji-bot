@@ -13,6 +13,9 @@ class Settings(BaseSettings):
     max_concurrent_jobs: int = Field(2, ge=1, le=8)
     max_pending_jobs: int = Field(12, ge=1, le=100)
     retention_days: int = Field(30, ge=1)
+    image_cache_ttl_seconds: int = Field(86400, ge=1)
+    image_cache_max_mb: int = Field(128, ge=1)
+    task_max_age_seconds: int = Field(86400, ge=1)
     rembg_model: str = "u2net"
     log_level: str = "INFO"
     custom_emoji_enabled: bool = True

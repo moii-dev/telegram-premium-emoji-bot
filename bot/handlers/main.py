@@ -50,6 +50,12 @@ async def show(message, uid, eid, db, editing=False, emojis=None, configuring=Fa
     record = await db.emoji(uid, eid)
     from pathlib import Path
 
+    if json.loads(record["options"]).get("pending_video"):
+        await message.answer(
+            ui.notice("Выберите короткий фрагмент", "Оригинал будет загружен из Telegram при обработке."),
+            reply_markup=keyboard([[("Выбрать фрагмент", f"clip:{eid}", "primary")]]),
+        )
+        return
     if Path(record["result"]).suffix in {".webm", ".mp4", ".mov", ".gif"}:
         from bot.handlers.extensions import result_buttons
 
@@ -172,7 +178,7 @@ async def upload(message: Message, state: FSMContext, db, emojis, settings, bot)
         raw = LimitedBuffer(settings.max_file_mb * 1024**2)
         await bot.download(file, destination=raw)
         opts = Options(**await db.options(message.from_user.id))
-        eid = await emojis.create(message.from_user.id, raw.getvalue(), opts, message.media_group_id)
+        eid = await emojis.create(message.from_user.id, raw.getvalue(), opts, message.media_group_id, source_file_id=file.file_id)
         await status.edit_text(
             ui.notice("Фотография загружена", "Настрой изображение ниже.", "photo"), parse_mode="HTML"
         )

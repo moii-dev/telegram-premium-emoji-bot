@@ -1,0 +1,8 @@
+Command (Windows, outside sandbox):
+.\.venv\Scripts\python.exe -m pytest tests/test_task_queue.py tests/test_queue_import.py tests/test_queue_processes.py tests/test_queue_dispatch.py -q --basetemp=.pytest-local/loadtest-elevated
+
+Captured result:
+.....................                                                    [100%]
+21 passed in 11.83s
+
+The earlier sandbox run produced no result and was interrupted through its own execution session.
