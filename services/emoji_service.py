@@ -25,27 +25,60 @@ class EmojiService:
         self.root = settings.data_dir / "images"
         self.root.mkdir(parents=True, exist_ok=True)
         self.slots = asyncio.Semaphore(settings.max_concurrent_jobs)
+        self._inflight = {}
+        self._source_tasks = {}
 
     async def create(self, uid, raw, options, batch=None):
         if len(raw) > self.settings.max_file_mb * 1024**2:
             raise ValueError("Файл слишком большой.")
-        digest = hashlib.sha256(raw).hexdigest()
+        content_hash = hashlib.sha256(raw)
+        digest = content_hash.hexdigest()
         signature = json.dumps(
             [self.processor.VERSION, self.settings.rembg_model, options.dict()], sort_keys=True
         ).encode()
-        key = hashlib.sha256(raw + signature).hexdigest()
+        # Keep the existing cache key without allocating another copy of the upload.
+        cache_hash = content_hash.copy()
+        cache_hash.update(signature)
+        key = cache_hash.hexdigest()
         source = self.root / (digest + ".source")
         result = self.root / (key + ".png")
+        task = self._shared_task(self._inflight, key, self._prepare, raw, options, source, result)
+        # A cancelled request must not cancel processing shared by other users.
+        await asyncio.shield(task)
+        return await self.db.add_emoji(uid, str(source), str(result), options.dict(), batch)
+
+    def _shared_task(self, registry, key, operation, *args):
+        task = registry.get(key)
+        if task is None:
+            task = asyncio.create_task(operation(*args))
+            registry[key] = task
+            task.add_done_callback(lambda completed: self._finish(registry, key, completed))
+        return task
+
+    def _finish(self, registry, key, task):
+        if registry.get(key) is task:
+            del registry[key]
+        # Retrieve failures even when every waiting request has been cancelled.
+        if not task.cancelled():
+            task.exception()
+
+    async def _prepare(self, raw, options, source, result):
+        """Prepare shared files once; each caller writes its own history entry."""
         async with self.slots:
+            # Different result variants still share one original file on disk.
+            source_task = self._shared_task(self._source_tasks, source, self._prepare_source, source, raw)
+            await asyncio.shield(source_task)
             if not result.exists():
                 data = await asyncio.to_thread(self.processor.process, raw, options)
                 await asyncio.to_thread(atomic_write, result, data)
-            if not source.exists():
-                await asyncio.to_thread(atomic_write, source, raw)
             # Touch shared cache entries so a concurrent cleanup can't expire a reused file.
             source.touch()
             result.touch()
-            return await self.db.add_emoji(uid, str(source), str(result), options.dict(), batch)
+
+    async def _prepare_source(self, source, raw):
+        if not source.exists():
+            await asyncio.to_thread(atomic_write, source, raw)
+        source.touch()
 
     async def reprocess(self, uid, eid, options):
         record = await self.db.emoji(uid, eid)
