@@ -28,6 +28,8 @@ def home():
     return keyboard(
         [
             [button("Создать эмодзи", "new", "primary", "create")],
+            [button("Анимированный эмодзи", "animated", icon="create")],
+            [button("Конвертировать стикерпак", "import", icon="packs")],
             [button("Мои наборы", "packs", icon="packs")],
             [button("Настройки", "settings", icon="settings"), button("Помощь", "help", icon="help")],
         ]

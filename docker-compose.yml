@@ -4,6 +4,8 @@ services:
     env_file: .env
     environment:
       DATA_DIR: /app/data
+      FFMPEG_PATH: ffmpeg
+      FFPROBE_PATH: ffprobe
     volumes:
       - bot-data:/app/data
     restart: unless-stopped

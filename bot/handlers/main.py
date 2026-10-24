@@ -39,6 +39,21 @@ async def operation(message, title):
 
 async def show(message, uid, eid, db, editing=False, emojis=None, configuring=False):
     record = await db.emoji(uid, eid)
+    from pathlib import Path
+
+    if Path(record["result"]).suffix in {".webm", ".mp4", ".mov", ".gif"}:
+        from bot.handlers.extensions import result_buttons
+
+        await message.answer_document(
+            FSInputFile(record["result"]),
+            caption=ui.notice("Анимированный эмодзи", "Добавьте в набор или выберите фрагмент."),
+            reply_markup=(
+                keyboard([[("Выбрать фрагмент", f"clip:{eid}", "primary")]])
+                if json.loads(record["options"]).get("pending_video")
+                else result_buttons(eid, True)
+            ),
+        )
+        return
     opts = Options(**json.loads(record["options"]))
     rectangular, suggestion = await emojis.analyze(record) if emojis else (False, "")
     detail = ""
@@ -102,6 +117,7 @@ async def menu(call: CallbackQuery, state: FSMContext, db, bot, stickers):
                 [
                     [("Авто — рекомендация", "preset:auto"), ("Оставить оригинал", "preset:keep")],
                     [("Обводка", "preset:outline"), ("Мем", "preset:meme")],
+                    [("Набор по умолчанию", "defaultpacks")],
                     [("Меню", "home")],
                 ]
             ),
@@ -295,23 +311,30 @@ async def new_pack(call: CallbackQuery, state: FSMContext, db):
 
 
 @router.message(Flow.title, F.text)
-async def title(message: Message, state: FSMContext, db, stickers):
+async def title(message: Message, state: FSMContext, db, stickers, pack_manager=None):
     title = message.text.strip()
     data = await state.get_data()
     records = [await db.emoji(message.from_user.id, eid) for eid in data["ids"]]
     async with operation(message, "Публикация набора") as status:
         name = await stickers.create(message.from_user.id, title, records)
+        if pack_manager and await pack_manager.default(message.from_user.id) is None:
+            created = next(
+                p for p in await db.packs(message.from_user.id, stickers.bot.id) if p["name"] == name
+            )
+            await pack_manager.set_default(message.from_user.id, created["id"])
         await state.clear()
         await status.edit_text(ui.published(name), parse_mode="HTML", reply_markup=home())
 
 
 @router.callback_query(F.data.startswith("add:"))
-async def add(call: CallbackQuery, db, stickers):
+async def add(call: CallbackQuery, db, stickers, pack_manager=None):
     await call.answer("Добавляю…")
     _, pid, eid, kind = call.data.split(":")
     records = await selected(db, call.from_user.id, int(eid), kind)
     async with operation(call.message, "Добавление в набор") as status:
         name = await stickers.add(call.from_user.id, int(pid), records)
+        if pack_manager and await pack_manager.default(call.from_user.id) is None:
+            await pack_manager.set_default(call.from_user.id, int(pid))
         await status.edit_text(ui.published(name, added=True), parse_mode="HTML", reply_markup=home())
 
 
@@ -330,7 +353,13 @@ async def pack_view(call: CallbackQuery, stickers):
         rows.append([("← Назад", f"pack:{pid}:{page - 1}")])
     if start + 10 < len(live.stickers):
         rows.append([("Далее →", f"pack:{pid}:{page + 1}")])
-    rows.extend([[("Переименовать", f"rename:{pid}")], [("Мои наборы", "packs")]])
+    rows.extend(
+        [
+            [("Переименовать", f"rename:{pid}")],
+            [("Использовать по умолчанию", f"setpack:{pid}")],
+            [("Мои наборы", "packs")],
+        ]
+    )
     await call.message.answer(
         ui.pack(live.title, len(live.stickers), pack["name"]),
         parse_mode="HTML",
@@ -351,7 +380,14 @@ async def item(call: CallbackQuery, stickers):
     data = LimitedBuffer(512 * 1024)
     await stickers.bot.download(sticker.file_id, destination=data)
     await call.message.answer_document(
-        BufferedInputFile(data.getvalue(), filename="emoji.webp"),
+        BufferedInputFile(
+            data.getvalue(),
+            filename="emoji.tgs"
+            if sticker.is_animated
+            else "emoji.webm"
+            if sticker.is_video
+            else "emoji.webp",
+        ),
         caption=ui.notice(
             "Удалить эмодзи?", "Он будет удалён из набора. Сохранённый PNG останется в истории.", "error"
         ),

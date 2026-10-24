@@ -5,3 +5,4 @@ class Flow(StatesGroup):
     photo = State()
     title = State()
     rename = State()
+    clip = State()

@@ -1,0 +1,82 @@
+import asyncio
+import json
+import re
+
+
+class StickerPackImporter:
+    def __init__(self, bot, db, batch):
+        self.bot, self.db, self.batch = bot, db, batch
+        self.lock = asyncio.Lock()
+
+    @staticmethod
+    def name(link):
+        match = re.fullmatch(
+            r"(?:https?://)?(?:t\.me|telegram\.me)/addstickers/([A-Za-z][A-Za-z0-9_]{0,63})/?", link.strip()
+        )
+        if not match:
+            raise ValueError("Отправьте ссылку https://t.me/addstickers/имя_набора.")
+        return match[1]
+
+    async def inspect(self, link):
+        pack = await self.bot.get_sticker_set(name=self.name(link))
+        if pack.sticker_type != "regular" or not pack.stickers:
+            raise ValueError("Нужен непустой обычный стикерпак.")
+        return pack
+
+    async def enqueue(self, uid, source, chat_id, message_id, permission=False, split=False):
+        async with self.lock:
+            return await self._enqueue(uid, source, chat_id, message_id, permission, split)
+
+    async def _enqueue(self, uid, source, chat_id, message_id, permission, split):
+        if not permission:
+            raise ValueError("Подтвердите разрешение на преобразование и повторную публикацию.")
+        existing = await self.db.rows(
+            "SELECT id FROM import_jobs WHERE user_id=? AND bot_id=? AND source=?",
+            (uid, self.bot.id, source.lower()),
+        )
+        if (
+            not existing
+            and len(
+                await self.db.rows(
+                    "SELECT id FROM import_jobs WHERE bot_id=? AND status IN ('queued','running')",
+                    (self.bot.id,),
+                )
+            )
+            >= self.batch.settings.max_pending_jobs
+        ):
+            raise ValueError("Очередь заполнена. Попробуйте позже.")
+        pack = await self.inspect("https://t.me/addstickers/" + source)
+        if len(pack.stickers) > 200 and not split:
+            raise ValueError("Подтвердите разделение на наборы по 200 эмодзи.")
+        # Metadata only: binary media is downloaded one sticker at a time by workers.
+        payload = {
+            "title": pack.title,
+            "items": [
+                {
+                    "file_id": s.file_id,
+                    "unique": s.file_unique_id,
+                    "kind": "animated" if s.is_animated else "video" if s.is_video else "static",
+                    "emoji": s.emoji or "🙂",
+                    "status": "pending",
+                }
+                for s in pack.stickers
+            ],
+        }
+        await self.db.user(uid)
+        await self.db.execute(
+            "INSERT OR IGNORE INTO import_jobs(user_id,bot_id,source,chat_id,message_id,payload) VALUES (?,?,?,?,?,?)",
+            (uid, self.bot.id, source.lower(), chat_id, message_id, json.dumps(payload)),
+        )
+        job = (
+            await self.db.rows(
+                "SELECT * FROM import_jobs WHERE user_id=? AND bot_id=? AND source=?",
+                (uid, self.bot.id, source.lower()),
+            )
+        )[0]
+        if job["status"] in {"cancelled", "failed"}:
+            await self.db.execute(
+                "UPDATE import_jobs SET status='queued',chat_id=?,message_id=? WHERE id=?",
+                (chat_id, message_id, job["id"]),
+            )
+        self.batch.wake.set()
+        return job["id"]

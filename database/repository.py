@@ -32,6 +32,24 @@ class Database:
             CREATE TABLE IF NOT EXISTS pending_packs (
                 name TEXT PRIMARY KEY, user_id INTEGER NOT NULL, title TEXT NOT NULL,
                 bot_id INTEGER NOT NULL, created REAL NOT NULL);
+            CREATE TABLE IF NOT EXISTS default_packs (
+                user_id INTEGER NOT NULL, bot_id INTEGER NOT NULL, pack_id INTEGER NOT NULL,
+                PRIMARY KEY(user_id, bot_id));
+            CREATE TABLE IF NOT EXISTS publications (
+                user_id INTEGER NOT NULL, emoji_id INTEGER NOT NULL, pack_id INTEGER NOT NULL,
+                PRIMARY KEY(user_id, emoji_id, pack_id));
+            CREATE TABLE IF NOT EXISTS import_jobs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, bot_id INTEGER NOT NULL,
+                source TEXT NOT NULL, chat_id INTEGER NOT NULL, message_id INTEGER NOT NULL,
+                status TEXT NOT NULL DEFAULT 'queued', payload TEXT NOT NULL,
+                UNIQUE(user_id, bot_id, source));
+            CREATE TABLE IF NOT EXISTS import_confirmations (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL,
+                source TEXT NOT NULL, split INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS sticker_uploads (
+                user_id INTEGER NOT NULL, bot_id INTEGER NOT NULL, digest TEXT NOT NULL,
+                file_id TEXT NOT NULL, file_unique_id TEXT NOT NULL,
+                PRIMARY KEY(user_id, bot_id, digest));
         """)
         await self.conn.execute("CREATE TABLE IF NOT EXISTS migrations (name TEXT PRIMARY KEY)")
         cursor = await self.conn.execute("INSERT OR IGNORE INTO migrations VALUES ('preserve_background_v2')")

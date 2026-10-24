@@ -18,3 +18,6 @@ class Settings(BaseSettings):
     custom_emoji_enabled: bool = True
     custom_emoji_set_name: str = ""
     colored_buttons: bool = True
+    ffmpeg_path: str = "ffmpeg"
+    ffprobe_path: str = "ffprobe"
+    media_timeout: int = Field(60, ge=5, le=300)

@@ -1,5 +1,7 @@
-import secrets
+import hashlib
+import json
 import time
+from pathlib import Path
 
 from aiogram.exceptions import TelegramBadRequest, TelegramNetworkError, TelegramServerError
 from aiogram.types import FSInputFile, InputSticker
@@ -11,16 +13,58 @@ class StickerService:
 
     @staticmethod
     def sticker(record):
+        if json.loads(record.get("options", "{}")).get("pending_video"):
+            raise ValueError("Сначала подготовьте короткий видеофрагмент.")
+        suffix = Path(record["result"]).suffix
+        fmt = {".webm": "video", ".tgs": "animated"}.get(suffix, "static")
         return InputSticker(
-            sticker=FSInputFile(record["result"], filename="emoji.png"), format="static", emoji_list=["🙂"]
+            sticker=FSInputFile(record["result"], filename="emoji" + suffix), format=fmt, emoji_list=["🙂"]
         )
+
+    async def prepare(self, uid, record):
+        sticker = self.sticker(record)
+        if "id" not in record:
+            return sticker, None
+        from services.batch_processor import retry
+
+        digest = hashlib.sha256(Path(record["result"]).read_bytes()).hexdigest()
+        rows = await self.db.rows(
+            "SELECT * FROM sticker_uploads WHERE user_id=? AND bot_id=? AND digest=?",
+            (uid, self.bot.id, digest),
+        )
+        if rows:
+            uploaded = rows[0]
+        else:
+            remote = await retry(
+                lambda: self.bot.upload_sticker_file(
+                    user_id=uid, sticker=sticker.sticker, sticker_format=sticker.format
+                )
+            )
+            await self.db.execute(
+                "INSERT OR IGNORE INTO sticker_uploads VALUES (?,?,?,?,?)",
+                (uid, self.bot.id, digest, remote.file_id, remote.file_unique_id),
+            )
+            uploaded = (
+                await self.db.rows(
+                    "SELECT * FROM sticker_uploads WHERE user_id=? AND bot_id=? AND digest=?",
+                    (uid, self.bot.id, digest),
+                )
+            )[0]
+        return sticker.model_copy(update={"sticker": uploaded["file_id"]}), uploaded["file_unique_id"]
 
     async def create(self, uid, title, records):
         if not 1 <= len(title) <= 64 or not 1 <= len(records) <= 50:
             raise ValueError("Название: 1–64 символа; новый набор: 1–50 эмодзи.")
         suffix = f"_by_{self.username}"
-        name = (f"emoji{uid:x}{secrets.token_hex(6)}"[: 64 - len(suffix)]) + suffix
+        fingerprint = json.dumps([self.bot.id, uid, title, [r["result"] for r in records]]).encode()
+        name = ("emoji" + hashlib.sha256(fingerprint).hexdigest()[:24])[: 64 - len(suffix)] + suffix
         await self.reconcile(uid)
+        known = await self.db.rows(
+            "SELECT name FROM packs WHERE user_id=? AND bot_id=? AND name=?", (uid, self.bot.id, name)
+        )
+        if known:
+            await self.record_publications(uid, name, records)
+            return known[0]["name"]
         pending = await self.db.rows(
             "SELECT name FROM pending_packs WHERE user_id=? AND bot_id=?", (uid, self.bot.id)
         )
@@ -33,11 +77,12 @@ class StickerService:
             "INSERT INTO pending_packs VALUES (?,?,?,?,?)", (name, uid, title, self.bot.id, time.time())
         )
         try:
+            prepared = [await self.prepare(uid, r) for r in records]
             ok = await self.bot.create_new_sticker_set(
                 user_id=uid,
                 name=name,
                 title=title,
-                stickers=[self.sticker(r) for r in records],
+                stickers=[s for s, _ in prepared],
                 sticker_type="custom_emoji",
             )
         except (TelegramNetworkError, TelegramServerError):
@@ -50,8 +95,21 @@ class StickerService:
             raise ValueError("Telegram не подтвердил создание набора.")
         # Persist after API success even if subsequent getStickerSet fails on the network.
         await self.db.save_pack(uid, name, title, self.bot.id)
+        await self.record_publications(uid, name, records)
         await self.db.execute("DELETE FROM pending_packs WHERE name=?", (name,))
         return name
+
+    async def record_publications(self, uid, name, records):
+        packs = await self.db.rows(
+            "SELECT id FROM packs WHERE user_id=? AND bot_id=? AND name=?", (uid, self.bot.id, name)
+        )
+        if packs:
+            for record in records:
+                if "id" in record:
+                    await self.db.execute(
+                        "INSERT OR IGNORE INTO publications VALUES (?,?,?)",
+                        (uid, record["id"], packs[0]["id"]),
+                    )
 
     async def reconcile(self, uid):
         pending = await self.db.rows(
@@ -78,17 +136,28 @@ class StickerService:
 
     async def add(self, uid, pid, records):
         pack, live = await self.get(uid, pid)
+        records = [
+            r
+            for r in records
+            if "id" not in r
+            or not await self.db.rows(
+                "SELECT 1 FROM publications WHERE user_id=? AND emoji_id=? AND pack_id=?", (uid, r["id"], pid)
+            )
+        ]
         if len(live.stickers) + len(records) > 200:
             raise ValueError("В наборе может быть не более 200 эмодзи.")
         added = 0
         for record in records:
             try:
-                ok = await self.bot.add_sticker_to_set(
-                    user_id=uid, name=pack["name"], sticker=self.sticker(record)
-                )
+                sticker, unique = await self.prepare(uid, record)
+                if unique and any(getattr(s, "file_unique_id", None) == unique for s in live.stickers):
+                    await self.record_publications(uid, pack["name"], [record])
+                    continue
+                ok = await self.bot.add_sticker_to_set(user_id=uid, name=pack["name"], sticker=sticker)
                 if not ok:
                     raise ValueError("Telegram не подтвердил добавление.")
                 added += 1
+                await self.record_publications(uid, pack["name"], [record])
             except Exception as exc:
                 raise ValueError(
                     f"Подтверждено {added} из {len(records)} операций добавления. "
@@ -105,6 +174,7 @@ class StickerService:
         ok = await self.bot.delete_sticker_from_set(sticker=live.stickers[index].file_id)
         if not ok:
             raise ValueError("Telegram не подтвердил удаление.")
+        await self.db.execute("DELETE FROM publications WHERE user_id=? AND pack_id=?", (uid, pid))
 
     async def rename(self, uid, pid, title):
         if not 1 <= len(title) <= 64:

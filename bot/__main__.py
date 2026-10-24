@@ -14,15 +14,22 @@ from aiogram.fsm.storage.memory import SimpleEventIsolation
 from aiogram.types import BotCommand
 
 from bot import emoji, keyboards
+from bot.handlers.extensions import router as extensions_router
 from bot.handlers.main import router
 from bot.middleware import AdmissionMiddleware, FloodRetry, VisualFallback
 from bot.states.storage import SQLiteStorage
 from config.settings import Settings
 from database.repository import Database
 from services.background_remover import BackgroundRemover
+from services.batch_processor import BatchProcessor
+from services.emoji_pack_manager import EmojiPackManager
 from services.emoji_service import EmojiService
 from services.image_processor import ImageProcessor
+from services.instant_emoji import InstantEmoji
+from services.sticker_converter import StickerConverter
+from services.sticker_pack_importer import StickerPackImporter
 from services.sticker_service import StickerService
+from services.video_emoji import VideoEmoji
 
 
 async def main():
@@ -38,6 +45,7 @@ async def main():
     bot.session.middleware(FloodRetry())
     bot.session.middleware(VisualFallback())
     task = None
+    batch = None
     try:
         me = await bot.get_me()
         keyboards.COLORED_BUTTONS = settings.colored_buttons
@@ -45,6 +53,9 @@ async def main():
         processor = ImageProcessor(BackgroundRemover(settings.rembg_model), settings.max_image_pixels)
         emojis = EmojiService(db, processor, settings)
         stickers = StickerService(bot, db, me.username)
+        video = VideoEmoji(settings)
+        batch = BatchProcessor(bot, db, StickerConverter(processor, video), settings, me.username)
+        await batch.start()
         dp = Dispatcher(
             storage=SQLiteStorage(db),
             events_isolation=SimpleEventIsolation(),
@@ -53,10 +64,16 @@ async def main():
             emojis=emojis,
             stickers=stickers,
             settings=settings,
+            instant=InstantEmoji(emojis),
+            video_emoji=video,
+            pack_manager=EmojiPackManager(stickers),
+            batch_processor=batch,
+            importer=StickerPackImporter(bot, db, batch),
         )
         # Register outside built-in FSM middleware to bound tasks waiting on per-user locks.
         dp.update.outer_middleware(AdmissionMiddleware(settings.max_pending_jobs))
         dp.update.outer_middleware(dp.fsm)
+        dp.include_router(extensions_router)
         dp.include_router(router)
         await bot.set_my_commands(
             [
@@ -73,6 +90,8 @@ async def main():
             tasks_concurrency_limit=settings.max_pending_jobs * 2,
         )
     finally:
+        if batch:
+            await batch.close()
         if task:
             task.cancel()
             with suppress(asyncio.CancelledError):
