@@ -1,0 +1,15 @@
+services:
+  bot:
+    build: .
+    env_file: .env
+    environment:
+      DATA_DIR: /app/data
+    volumes:
+      - bot-data:/app/data
+    restart: unless-stopped
+    stop_grace_period: 60s
+    init: true
+    mem_limit: 3g
+volumes:
+  bot-data:
+

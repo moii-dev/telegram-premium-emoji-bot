@@ -1,0 +1,75 @@
+import asyncio
+import logging
+import os
+from contextlib import suppress
+
+from aiogram import Bot, Dispatcher
+from aiogram.fsm.storage.memory import SimpleEventIsolation
+from aiogram.types import BotCommand
+
+from bot.handlers.main import router
+from bot.middleware import AdmissionMiddleware, FloodRetry
+from bot.states.storage import SQLiteStorage
+from config.settings import Settings
+from database.repository import Database
+from services.background_remover import BackgroundRemover
+from services.emoji_service import EmojiService
+from services.image_processor import ImageProcessor
+from services.sticker_service import StickerService
+
+
+async def main():
+    settings = Settings()
+    settings.data_dir.mkdir(parents=True, exist_ok=True)
+    os.environ.setdefault("U2NET_HOME", str(settings.data_dir.resolve() / "models"))
+    os.environ.setdefault("OMP_NUM_THREADS", "2")
+    logging.basicConfig(level=settings.log_level, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logging.getLogger("aiohttp").setLevel(logging.WARNING)
+    db = Database(settings.data_dir / "bot.sqlite3")
+    await db.open()
+    bot = Bot(settings.bot_token.get_secret_value())
+    bot.session.middleware(FloodRetry())
+    task = None
+    try:
+        me = await bot.get_me()
+        processor = ImageProcessor(BackgroundRemover(settings.rembg_model), settings.max_image_pixels)
+        emojis = EmojiService(db, processor, settings)
+        stickers = StickerService(bot, db, me.username)
+        dp = Dispatcher(
+            storage=SQLiteStorage(db),
+            events_isolation=SimpleEventIsolation(),
+            disable_fsm=True,
+            db=db,
+            emojis=emojis,
+            stickers=stickers,
+            settings=settings,
+        )
+        # Register outside built-in FSM middleware to bound tasks waiting on per-user locks.
+        dp.update.outer_middleware(AdmissionMiddleware(settings.max_pending_jobs))
+        dp.update.outer_middleware(dp.fsm)
+        dp.include_router(router)
+        await bot.set_my_commands(
+            [
+                BotCommand(command="start", description="Главное меню"),
+                BotCommand(command="cancel", description="Отменить действие"),
+                BotCommand(command="help", description="Помощь"),
+            ]
+        )
+        task = asyncio.create_task(emojis.maintenance())
+        await dp.start_polling(
+            bot,
+            allowed_updates=["message", "callback_query"],
+            close_bot_session=False,
+            tasks_concurrency_limit=settings.max_pending_jobs * 2,
+        )
+    finally:
+        if task:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+        await bot.session.close()
+        await db.close()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

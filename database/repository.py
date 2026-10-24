@@ -1,0 +1,111 @@
+import asyncio
+import json
+import time
+from contextlib import asynccontextmanager
+
+import aiosqlite
+
+
+class Database:
+    def __init__(self, path):
+        self.path = path
+        self.lock = asyncio.Lock()
+
+    async def open(self):
+        self.conn = await aiosqlite.connect(self.path)
+        self.conn.row_factory = aiosqlite.Row
+        await self.conn.executescript("""
+            PRAGMA journal_mode=WAL;
+            PRAGMA foreign_keys=ON;
+            CREATE TABLE IF NOT EXISTS users (
+                id INTEGER PRIMARY KEY, options TEXT NOT NULL DEFAULT '{}', created REAL NOT NULL);
+            CREATE TABLE IF NOT EXISTS emojis (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL REFERENCES users(id),
+                source TEXT NOT NULL, result TEXT NOT NULL, options TEXT NOT NULL,
+                batch TEXT, created REAL NOT NULL);
+            CREATE INDEX IF NOT EXISTS history_idx ON emojis(user_id, id DESC);
+            CREATE TABLE IF NOT EXISTS packs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL REFERENCES users(id),
+                name TEXT NOT NULL UNIQUE, title TEXT NOT NULL, bot_id INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS fsm (
+                key TEXT PRIMARY KEY, state TEXT, data TEXT NOT NULL DEFAULT '{}');
+            CREATE TABLE IF NOT EXISTS pending_packs (
+                name TEXT PRIMARY KEY, user_id INTEGER NOT NULL, title TEXT NOT NULL,
+                bot_id INTEGER NOT NULL, created REAL NOT NULL);
+        """)
+        await self.conn.commit()
+
+    @asynccontextmanager
+    async def transaction(self):
+        async with self.lock:
+            try:
+                yield self.conn
+                await self.conn.commit()
+            except BaseException:
+                await self.conn.rollback()
+                raise
+
+    async def execute(self, sql, args=()):
+        async with self.transaction() as conn:
+            cursor = await conn.execute(sql, args)
+            return cursor.lastrowid
+
+    async def rows(self, sql, args=()):
+        async with self.lock:
+            cursor = await self.conn.execute(sql, args)
+            return [dict(row) for row in await cursor.fetchall()]
+
+    async def user(self, uid):
+        await self.execute("INSERT OR IGNORE INTO users(id,created) VALUES (?,?)", (uid, time.time()))
+
+    async def options(self, uid):
+        await self.user(uid)
+        return json.loads((await self.rows("SELECT options FROM users WHERE id=?", (uid,)))[0]["options"])
+
+    async def set_options(self, uid, options):
+        await self.user(uid)
+        await self.execute("UPDATE users SET options=? WHERE id=?", (json.dumps(options), uid))
+
+    async def add_emoji(self, uid, source, result, options, batch=None):
+        await self.user(uid)
+        return await self.execute(
+            "INSERT INTO emojis(user_id,source,result,options,batch,created) VALUES (?,?,?,?,?,?)",
+            (uid, source, result, json.dumps(options), batch, time.time()),
+        )
+
+    async def emoji(self, uid, eid):
+        rows = await self.rows("SELECT * FROM emojis WHERE id=? AND user_id=?", (eid, uid))
+        if not rows:
+            raise ValueError("Изображение не найдено или срок хранения истёк. Отправьте фото снова.")
+        return rows[0]
+
+    async def history(self, uid, offset=0):
+        return await self.rows(
+            "SELECT * FROM emojis WHERE user_id=? ORDER BY id DESC LIMIT 10 OFFSET ?", (uid, offset)
+        )
+
+    async def batch(self, uid, batch):
+        return await self.rows("SELECT * FROM emojis WHERE user_id=? AND batch=? ORDER BY id", (uid, batch))
+
+    async def packs(self, uid, bot_id):
+        return await self.rows(
+            "SELECT * FROM packs WHERE user_id=? AND bot_id=? ORDER BY id DESC", (uid, bot_id)
+        )
+
+    async def pack(self, uid, pid, bot_id):
+        rows = await self.rows(
+            "SELECT * FROM packs WHERE id=? AND user_id=? AND bot_id=?", (pid, uid, bot_id)
+        )
+        if not rows:
+            raise ValueError("Этот набор недоступен.")
+        return rows[0]
+
+    async def save_pack(self, uid, name, title, bot_id):
+        await self.user(uid)
+        await self.execute(
+            "INSERT OR IGNORE INTO packs(user_id,name,title,bot_id) VALUES (?,?,?,?)",
+            (uid, name, title, bot_id),
+        )
+
+    async def close(self):
+        await self.conn.close()

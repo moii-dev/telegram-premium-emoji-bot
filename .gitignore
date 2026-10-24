@@ -1,0 +1,11 @@
+.env
+.venv/
+.tools/
+.runtime/
+.uv-cache/
+data/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+*.pyc
+

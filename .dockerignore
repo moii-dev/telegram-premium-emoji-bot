@@ -1,0 +1,12 @@
+.env
+.git
+.venv
+.tools
+.runtime
+.uv-cache
+data
+tests
+__pycache__
+.pytest_cache
+.ruff_cache
+
