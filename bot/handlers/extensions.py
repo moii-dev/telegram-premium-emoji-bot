@@ -1,6 +1,5 @@
 import asyncio
 import hashlib
-import tempfile
 from pathlib import Path
 
 from aiogram import F, Router
@@ -11,9 +10,32 @@ from bot import templates as ui
 from bot.keyboards import cancel, keyboard
 from bot.states import Flow
 from services.emoji_service import atomic_write
+from services.task_files import task_directory
 from utils.files import LimitedBuffer
 
 router = Router()
+
+
+@router.callback_query(F.data.startswith("importstatus:"))
+async def import_status(call: CallbackQuery, db, bot, batch_processor):
+    import json
+    import time
+
+    rows = await db.rows(
+        "SELECT * FROM import_jobs WHERE id=? AND user_id=? AND bot_id=?",
+        (int(call.data.split(":")[1]), call.from_user.id, bot.id),
+    )
+    if rows:
+        # Explicit refreshes share the progress throttle with automatic updates.
+        previous = getattr(batch_processor, "_refresh", {})
+        now = time.monotonic()
+        if now - previous.get(rows[0]["id"], 0) >= 3:
+            previous[rows[0]["id"]] = now
+            batch_processor._refresh = previous
+            await batch_processor.progress(
+                rows[0], json.loads(rows[0]["payload"]), final=rows[0]["status"] not in {"queued", "running"}
+            )
+    await call.answer()
 
 
 def result_buttons(eid, video=False):
@@ -125,6 +147,19 @@ async def resume_import(call: CallbackQuery, db, bot, batch_processor):
         "UPDATE import_jobs SET status='queued',chat_id=?,message_id=? WHERE id=? AND user_id=? AND bot_id=? AND status IN ('failed','cancelled')",
         (call.message.chat.id, call.message.message_id, jid, call.from_user.id, bot.id),
     )
+    if batch_processor.queue:
+        jobs = await db.rows(
+            "SELECT * FROM import_jobs WHERE id=? AND user_id=? AND bot_id=? AND status='queued'",
+            (jid, call.from_user.id, bot.id),
+        )
+        if jobs:
+            try:
+                await batch_processor.schedule(jobs[0])
+            except ValueError:
+                await db.execute(
+                    "UPDATE import_jobs SET status='failed' WHERE id=? AND status='queued'", (jid,)
+                )
+                raise
     batch_processor.wake.set()
     await call.answer("Операция продолжится с сохранённого места")
 
@@ -136,7 +171,7 @@ async def save_video(uid, raw, suffix, emojis, video_emoji, start=0, duration=3,
     if not source.exists():
         await asyncio.to_thread(atomic_write, source, raw)
     if not result.exists():
-        with tempfile.TemporaryDirectory(prefix="emoji-video-") as directory:
+        with task_directory(emojis.settings) as directory:
             target = await video_emoji.convert(source, Path(directory) / "emoji.webm", start, duration)
             await asyncio.to_thread(atomic_write, result, Path(target).read_bytes())
     source.touch()
@@ -177,7 +212,16 @@ async def upload(
     )
     if not animated and not message.photo and mime not in {"image/png", "image/jpeg", "image/webp"}:
         raise ValueError("Поддерживаются фото, PNG, WEBP, JPEG, GIF, MP4, MOV и WEBM.")
-    status = await message.answer(
+    from services.task_context import current_task
+
+    context = current_task.get()
+    status = None
+    if context:
+        saved = await context["manager"].get(context["row"]["id"])
+        if saved["message_id"]:
+            status = Message(message_id=saved["message_id"], date=message.date, chat=message.chat).as_(bot)
+            context["owns_status"] = True
+    status = status or await message.answer(
         ui.notice(
             "Создание анимированного эмодзи" if animated else "Создание эмодзи",
             "Файл получен. Подготавливаем для Telegram.",
@@ -273,7 +317,7 @@ async def clip_text(message: Message, state: FSMContext, db, emojis, video_emoji
     source = Path(record["source"])
     eid = await save_video(
         message.from_user.id,
-        source.read_bytes(),
+        await asyncio.to_thread(source.read_bytes),
         source.suffix,
         emojis,
         video_emoji,

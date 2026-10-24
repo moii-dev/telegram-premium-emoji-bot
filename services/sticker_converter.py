@@ -87,8 +87,21 @@ class StickerConverter:
         if kind == "video":
             return await self.video.convert(source, target)
         raw = await asyncio.to_thread(Path(source).read_bytes)
-        result = await asyncio.to_thread(
-            convert_tgs if kind == "animated" else lambda data: self.processor.process(data, Options()), raw
-        )
+        from services.task_context import current_task
+
+        if current_task.get():
+            from services.cpu_runner import run_cpu
+
+            result = await run_cpu(
+                raw,
+                self.video.settings,
+                operation="tgs" if kind == "animated" else "image",
+                options=Options(),
+            )
+        else:
+            result = await asyncio.to_thread(
+                convert_tgs if kind == "animated" else lambda data: self.processor.process(data, Options()),
+                raw,
+            )
         await asyncio.to_thread(target.write_bytes, result)
         return target

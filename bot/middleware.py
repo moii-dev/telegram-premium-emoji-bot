@@ -66,6 +66,10 @@ class AlbumMiddleware(BaseMiddleware):
         self.groups = {}
 
     async def __call__(self, handler, event, data):
+        from services.task_context import current_task
+
+        if current_task.get():
+            return await handler(event, data)
         message = event.message
         if not message or not message.media_group_id:
             return await handler(event, data)

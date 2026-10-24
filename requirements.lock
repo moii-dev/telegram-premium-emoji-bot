@@ -95,6 +95,8 @@ propcache==0.5.4
     #   yarl
 protobuf==7.36.2
     # via onnxruntime
+psutil==7.2.2
+    # via -r requirements.txt
 pydantic==2.13.5
     # via
     #   aiogram

@@ -96,7 +96,34 @@ class Database:
         await self.execute("UPDATE users SET options=? WHERE id=?", (json.dumps(options), uid))
 
     async def add_emoji(self, uid, source, result, options, batch=None):
+        from services.task_context import current_task
+
         await self.user(uid)
+        context = current_task.get()
+        if context:
+            # History insertion and queue checkpoint commit together, closing the restart window.
+            key = json.dumps([context.get('item_key'), source, result, batch], sort_keys=True)
+            async with self.transaction() as conn:
+                cursor = await conn.execute(
+                    "SELECT emoji_id FROM task_results WHERE task_id=? AND result_key=?",
+                    (context["row"]["id"], key),
+                )
+                existing = await cursor.fetchone()
+                if existing:
+                    return existing["emoji_id"]
+                cursor = await conn.execute(
+                    "INSERT INTO emojis(user_id,source,result,options,batch,created) VALUES (?,?,?,?,?,?)",
+                    (uid, source, result, json.dumps(options), batch, time.time()),
+                )
+                eid = cursor.lastrowid
+                await conn.execute(
+                    "INSERT INTO task_results VALUES (?,?,?)", (context["row"]["id"], key, eid)
+                )
+                await conn.execute(
+                    "UPDATE processing_tasks SET input_file=?,output_file=? WHERE id=?",
+                    (source, result, context["row"]["id"]),
+                )
+                return eid
         return await self.execute(
             "INSERT INTO emojis(user_id,source,result,options,batch,created) VALUES (?,?,?,?,?,?)",
             (uid, source, result, json.dumps(options), batch, time.time()),

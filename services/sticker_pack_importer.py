@@ -89,5 +89,15 @@ class StickerPackImporter:
                 "UPDATE import_jobs SET status='queued',chat_id=?,message_id=? WHERE id=?",
                 (chat_id, message_id, job["id"]),
             )
+            job["status"] = "queued"
+            job["chat_id"], job["message_id"] = chat_id, message_id
+        if self.batch.queue and job["status"] == "queued":
+            try:
+                await self.batch.schedule(job)
+            except ValueError:
+                await self.db.execute(
+                    "UPDATE import_jobs SET status='failed' WHERE id=? AND status='queued'", (job["id"],)
+                )
+                raise
         self.batch.wake.set()
         return job["id"]

@@ -4,8 +4,11 @@ import json
 import logging
 import os
 import secrets
+import shutil
 import time
 from pathlib import Path
+
+from services.task_context import current_task
 
 logger = logging.getLogger(__name__)
 
@@ -42,9 +45,12 @@ class EmojiService:
         key = cache_hash.hexdigest()
         source = self.root / (digest + ".source")
         result = self.root / (key + ".png")
-        task = self._shared_task(self._inflight, key, self._prepare, raw, options, source, result)
-        # A cancelled request must not cancel processing shared by other users.
-        await asyncio.shield(task)
+        if current_task.get():
+            # Queue cancellation owns its subprocess; don't leave shielded CPU work alive.
+            await self._prepare(raw, options, source, result)
+        else:
+            task = self._shared_task(self._inflight, key, self._prepare, raw, options, source, result)
+            await asyncio.shield(task)
         return await self.db.add_emoji(uid, str(source), str(result), options.dict(), batch)
 
     def _shared_task(self, registry, key, operation, *args):
@@ -69,7 +75,12 @@ class EmojiService:
             source_task = self._shared_task(self._source_tasks, source, self._prepare_source, source, raw)
             await asyncio.shield(source_task)
             if not result.exists():
-                data = await asyncio.to_thread(self.processor.process, raw, options)
+                if current_task.get():
+                    from services.cpu_runner import run_cpu
+
+                    data = await run_cpu(raw, self.settings, options=options)
+                else:
+                    data = await asyncio.to_thread(self.processor.process, raw, options)
                 await asyncio.to_thread(atomic_write, result, data)
             # Touch shared cache entries so a concurrent cleanup can't expire a reused file.
             source.touch()
@@ -88,17 +99,64 @@ class EmojiService:
     async def analyze(self, record):
         raw = await asyncio.to_thread(Path(record["source"]).read_bytes)
         async with self.slots:
+            if current_task.get():
+                from services.cpu_runner import run_cpu
+
+                return json.loads(await run_cpu(raw, self.settings, operation="analyze"))
             return await asyncio.to_thread(self.processor.analyze, raw)
 
     async def cleanup(self):
         cutoff = time.time() - self.settings.retention_days * 86400
+        protected = set()
+        # Queued editor/clip jobs may depend on old history entries and cached originals.
+        tables = await self.db.rows("SELECT name FROM sqlite_master WHERE name='processing_tasks'")
+        active_ids = set()
+        if tables:
+            active = await self.db.rows(
+                "SELECT id,input_file,output_file,payload FROM processing_tasks WHERE status IN ('PENDING','PROCESSING')"
+            )
+            for row in active:
+                active_ids.add(row["id"])
+                protected.update(p for p in (row["input_file"], row["output_file"]) if p)
+                protected.update(json.loads(row["payload"]).get("dependencies", []))
+            await self.db.execute(
+                "DELETE FROM task_results WHERE task_id IN (SELECT id FROM processing_tasks WHERE finished_at < ? AND status IN ('COMPLETED','FAILED','CANCELLED'))",
+                (cutoff,),
+            )
+            await self.db.execute(
+                "DELETE FROM processing_tasks WHERE finished_at < ? AND status IN ('COMPLETED','FAILED','CANCELLED')",
+                (cutoff,),
+            )
         await self.db.execute("DELETE FROM photo_albums WHERE created < ?", (cutoff,))
-        await self.db.execute("DELETE FROM emojis WHERE created < ?", (cutoff,))
+        if protected:
+            placeholders = ",".join("?" for _ in protected)
+            await self.db.execute(
+                f"DELETE FROM emojis WHERE created < ? AND source NOT IN ({placeholders}) AND result NOT IN ({placeholders})",
+                (cutoff, *protected, *protected),
+            )
+        else:
+            await self.db.execute("DELETE FROM emojis WHERE created < ?", (cutoff,))
         records = await self.db.rows("SELECT source,result FROM emojis")
         referenced = {row[k] for row in records for k in ("source", "result")}
+        referenced.update(protected)
         for path in self.root.iterdir():
             if str(path) not in referenced and path.stat().st_mtime < cutoff:
                 path.unlink(missing_ok=True)
+        scratch = self.settings.data_dir / "scratch"
+        if scratch.exists():
+            import re
+
+            for path in scratch.iterdir():
+                match = re.fullmatch(r"job-(\d+)-.*", path.name)
+                if (
+                    match
+                    and int(match[1]) not in active_ids
+                    and path.is_dir()
+                    and not path.is_symlink()
+                    and path.resolve().is_relative_to(scratch.resolve())
+                    and (int(match[1]) != 0 or path.stat().st_mtime < cutoff)
+                ):
+                    await asyncio.to_thread(shutil.rmtree, path)
 
     async def maintenance(self):
         while True:

@@ -65,7 +65,18 @@ class PhotoAlbum:
         )
         if rows:
             return await self.run(rows[0])
-        status = await first.answer(
+        from services.task_context import current_task
+
+        context = current_task.get()
+        status = None
+        if context:
+            from aiogram.types import Message
+
+            row = await context["manager"].get(context["row"]["id"])
+            if row["message_id"]:
+                status = Message(message_id=row["message_id"], date=first.date, chat=first.chat).as_(self.bot)
+                context["owns_status"] = True
+        status = status or await first.answer(
             ui.notice("Обработка альбома", f"Обработано 0 из {len(items)}", "processing")
         )
         jid = await self.db.execute(
@@ -127,9 +138,13 @@ class PhotoAlbum:
         await self.save(job, payload)
         await self.progress(job, payload)
         updated = time.monotonic()
-        for item in payload["items"]:
+        for item_number, item in enumerate(payload["items"]):
             if item.get("eid"):
                 continue
+            from services.task_context import current_task
+
+            if current_task.get():
+                current_task.get()["item_key"] = f"album:{job['id']}:{item_number}"
             try:
                 if not item["supported"]:
                     raise ValueError("Для альбома отправьте статичные фото, PNG, JPEG или WEBP.")

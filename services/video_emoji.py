@@ -7,7 +7,7 @@ from pathlib import Path
 class VideoEmoji:
     def __init__(self, settings):
         self.settings = settings
-        self.slots = asyncio.Semaphore(settings.max_concurrent_jobs)
+        self.slots = asyncio.Semaphore(1)
 
     async def command(self, *args):
         try:
@@ -79,6 +79,10 @@ class VideoEmoji:
                     "gif,mov,matroska,webm",
                     "-max_alloc",
                     "67108864",
+                    "-threads",
+                    getattr(self.settings, 'ffmpeg_threads', 1),
+                    "-filter_threads",
+                    "1",
                     *decoder,
                     "-i",
                     source,
@@ -111,7 +115,7 @@ class VideoEmoji:
                     "-crf",
                     crf,
                     "-threads",
-                    "2",
+                    getattr(self.settings, 'ffmpeg_threads', 1),
                     "-auto-alt-ref",
                     "0",
                     target,

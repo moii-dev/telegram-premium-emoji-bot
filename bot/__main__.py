@@ -18,6 +18,8 @@ from bot.handlers.extensions import router as extensions_router
 from bot.handlers.main import router
 from bot.handlers.pack_creation import router as pack_creation_router
 from bot.middleware import AdmissionMiddleware, AlbumMiddleware, FloodRetry, VisualFallback
+from bot.queue import MutationFence, QueueFSM, QueueMiddleware, QueueUI
+from bot.queue import router as queue_router
 from bot.states.storage import SQLiteStorage
 from config.settings import Settings
 from database.repository import Database
@@ -31,6 +33,7 @@ from services.photo_album import PhotoAlbum
 from services.sticker_converter import StickerConverter
 from services.sticker_pack_importer import StickerPackImporter
 from services.sticker_service import StickerService
+from services.task_queue import TaskQueueManager
 from services.video_emoji import VideoEmoji
 
 
@@ -46,8 +49,10 @@ async def main():
     bot = Bot(settings.bot_token.get_secret_value(), default=DefaultBotProperties(parse_mode="HTML"))
     bot.session.middleware(FloodRetry())
     bot.session.middleware(VisualFallback())
+    bot.session.middleware(MutationFence())
     task = None
     batch = None
+    queue = None
     try:
         me = await bot.get_me()
         keyboards.COLORED_BUTTONS = settings.colored_buttons
@@ -57,7 +62,9 @@ async def main():
         stickers = StickerService(bot, db, me.username)
         video = VideoEmoji(settings)
         batch = BatchProcessor(bot, db, StickerConverter(processor, video), settings, me.username)
-        await batch.start()
+        queue = TaskQueueManager(db, settings, bot.id, QueueUI(bot, batch))
+        await queue.initialize()
+        await batch.start(queue)
         dp = Dispatcher(
             storage=SQLiteStorage(db),
             events_isolation=SimpleEventIsolation(),
@@ -72,11 +79,14 @@ async def main():
             pack_manager=EmojiPackManager(stickers),
             batch_processor=batch,
             importer=StickerPackImporter(bot, db, batch),
+            task_queue=queue,
         )
         # Register outside built-in FSM middleware to bound tasks waiting on per-user locks.
         dp.update.outer_middleware(AdmissionMiddleware(settings.max_pending_jobs))
         dp.update.outer_middleware(AlbumMiddleware())
-        dp.update.outer_middleware(dp.fsm)
+        dp.update.outer_middleware(QueueFSM(dp.fsm))
+        dp.update.outer_middleware(QueueMiddleware(queue, dp, bot))
+        dp.include_router(queue_router)
         dp.include_router(pack_creation_router)
         dp.include_router(extensions_router)
         dp.include_router(router)
@@ -88,6 +98,7 @@ async def main():
             ]
         )
         task = asyncio.create_task(emojis.maintenance())
+        await queue.start()
         await dp.start_polling(
             bot,
             allowed_updates=["message", "callback_query"],
@@ -95,6 +106,8 @@ async def main():
             tasks_concurrency_limit=settings.max_pending_jobs * 2,
         )
     finally:
+        if queue:
+            await queue.close()
         if batch:
             await batch.close()
         if task:

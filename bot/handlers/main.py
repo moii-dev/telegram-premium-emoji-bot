@@ -21,7 +21,16 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def operation(message, title):
-    status = await message.answer(
+    from services.task_context import current_task
+
+    context = current_task.get()
+    status = None
+    if context:
+        row = await context['manager'].get(context['row']['id'])
+        if row['message_id']:
+            status = Message(message_id=row['message_id'], date=message.date, chat=message.chat).as_(message.bot)
+            context['owns_status'] = True
+    status = status or await message.answer(
         ui.notice(title, "Это может занять некоторое время…", "processing"), parse_mode="HTML"
     )
     try:
@@ -434,6 +443,11 @@ async def old_button(call: CallbackQuery):
 @router.error()
 async def on_error(event: ErrorEvent):
     exc = event.exception
+    from services.task_context import current_task
+
+    if current_task.get():
+        current_task.get()['failed'] = exc
+        return True
     if isinstance(exc, ValueError):
         text = str(exc)
     elif isinstance(exc, FileNotFoundError):
