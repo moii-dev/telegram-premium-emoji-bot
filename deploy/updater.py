@@ -88,7 +88,7 @@ class Deployer:
         self.verify(image)
         if previous:
             self.verify(previous['image'])
-        stamp = datetime.datetime.now(datetime.UTC).strftime('%Y%m%dT%H%M%S%fZ')
+        stamp = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
         record = self.root / 'backups' / stamp
         # Journal intent before stopping; a crash at any later point blocks unattended retries.
         pending = self.root / 'pending.json'

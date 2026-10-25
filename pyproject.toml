@@ -13,3 +13,11 @@ target-version = "py312"
 line-length = 110
 extend-exclude = [".tools", ".runtime", ".uv-cache", ".venv"]
 
+[tool.ruff.per-file-target-version]
+# Ubuntu 22.04 uses Python 3.10 for the standalone host updater.
+"deploy/updater.py" = "py310"
+"scripts/check_updater_runtime.py" = "py310"
+
+[tool.ruff.lint.isort]
+known-first-party = ["bot", "config", "database", "deploy", "scripts", "services", "utils"]
+
