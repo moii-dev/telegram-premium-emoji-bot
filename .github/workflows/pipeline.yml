@@ -41,13 +41,6 @@ jobs:
       - name: Check runtime constraints match the lockfile
         run: pip install --dry-run -r requirements.txt -c requirements.lock
       - run: ruff check .
-      - name: Install native media test dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ffmpeg
-          command -v ffmpeg
-          command -v ffprobe
-      - run: pytest -q
       - run: pip-audit -r requirements.lock --strict
       - name: Container configuration scan
         env:
@@ -91,6 +84,13 @@ jobs:
           tags: premium-ci:test
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      - name: Full pytest in the production runtime
+        run: |
+          docker run --rm --user root -v "$PWD:/src:ro" -w /src premium-ci:test sh -ec '
+            apk add --no-cache py3.12-pip
+            /usr/bin/python3.12 -m pip --python /opt/venv install --only-binary=:all: -r requirements-dev.txt
+            python -m pytest -q --basetemp=/tmp/premium-tests -o cache_dir=/tmp/pytest-cache
+          '
       - name: Image vulnerability policy
         env:
           TRIVY_IGNOREFILE: .trivyignore.yaml
