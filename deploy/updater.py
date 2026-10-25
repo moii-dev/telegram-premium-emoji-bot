@@ -70,7 +70,8 @@ class Deployer:
         identity = (r'^https://github\.com/' + re.escape(self.repository) +
                     r'/\.github/workflows/pipeline\.yml@refs/(heads/main|tags/v[0-9][^ ]*)$')
         run('cosign', 'verify', '--certificate-oidc-issuer', 'https://token.actions.githubusercontent.com',
-            '--certificate-identity-regexp', identity, image)
+            '--certificate-identity-regexp', identity, image,
+            env=dict(self.env, TUF_ROOT=str(self.root / 'cache' / 'tuf')))
         run('docker', 'pull', image)
 
     def healthy(self, image):
