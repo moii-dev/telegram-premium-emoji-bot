@@ -39,6 +39,12 @@ jobs:
           cache: pip
       - run: pip install -r requirements-dev.txt pip-audit==2.10.0
       - run: ruff check .
+      - name: Install native media test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          command -v ffmpeg
+          command -v ffprobe
       - run: pytest -q
       - run: pip-audit -r requirements.lock --strict
       - name: Container configuration scan
