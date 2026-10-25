@@ -1,0 +1,8 @@
+# Empty by design. Any temporary exception requires an issue, rationale and expiry.
+# vulnerabilities:
+#   - id: CVE-YYYY-NNNN
+#     statement: "Issue URL; exploitability analysis; owner"
+#     expired_at: 2026-11-01
+vulnerabilities: []
+misconfigurations: []
+secrets: []

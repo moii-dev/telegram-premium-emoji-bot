@@ -32,6 +32,7 @@ from services.image_processor import ImageProcessor
 from services.instant_emoji import InstantEmoji
 from services.pack_workspace import PackWorkspace
 from services.photo_album import PhotoAlbum
+from services.runtime_health import heartbeat
 from services.sticker_converter import StickerConverter
 from services.sticker_pack_importer import StickerPackImporter
 from services.sticker_service import StickerService
@@ -42,6 +43,11 @@ from services.video_emoji import VideoEmoji
 async def main():
     settings = Settings()
     settings.data_dir.mkdir(parents=True, exist_ok=True)
+    # Advisory lock lives on the persistent volume, before opening SQLite or Telegram.
+    instance_lock = open(settings.data_dir / "instance.lock", "a+")  # noqa: ASYNC230, SIM115
+    if sys.platform != "win32":
+        import fcntl
+        fcntl.flock(instance_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     os.environ.setdefault("U2NET_HOME", str(settings.data_dir.resolve() / "models"))
     os.environ.setdefault("OMP_NUM_THREADS", "2")
     logging.basicConfig(level=settings.log_level, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -52,6 +58,9 @@ async def main():
     bot.session.middleware(FloodRetry())
     bot.session.middleware(VisualFallback())
     bot.session.middleware(MutationFence())
+    health_task = None
+    health_path = settings.data_dir / "health.json"
+    health_path.unlink(missing_ok=True)
     task = None
     batch = None
     queue = None
@@ -99,13 +108,14 @@ async def main():
         dp.include_router(router)
         await bot.set_my_commands(
             [
-                BotCommand(command="start", description="Главное меню"),
-                BotCommand(command="cancel", description="Отменить действие"),
-                BotCommand(command="help", description="Помощь"),
+                BotCommand(command="start", description="Р“Р»Р°РІРЅРѕРµ РјРµРЅСЋ"),
+                BotCommand(command="cancel", description="РћС‚РјРµРЅРёС‚СЊ РґРµР№СЃС‚РІРёРµ"),
+                BotCommand(command="help", description="РџРѕРјРѕС‰СЊ"),
             ]
         )
         task = asyncio.create_task(emojis.maintenance())
         await queue.start()
+        health_task = asyncio.create_task(heartbeat(db, bot, queue, health_path))
         await dp.start_polling(
             bot,
             allowed_updates=["message", "callback_query"],
@@ -113,6 +123,11 @@ async def main():
             tasks_concurrency_limit=settings.max_pending_jobs * 2,
         )
     finally:
+        health_path.unlink(missing_ok=True)
+        if health_task:
+            health_task.cancel()
+            with suppress(asyncio.CancelledError, Exception):
+                await health_task
         if queue:
             await queue.close()
         if batch:
@@ -125,6 +140,7 @@ async def main():
                 await task
         await bot.session.close()
         await db.close()
+        instance_lock.close()
 
 
 if __name__ == "__main__":

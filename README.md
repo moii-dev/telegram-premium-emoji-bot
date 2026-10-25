@@ -189,3 +189,9 @@ COLORED_BUTTONS=true
 [answerCallbackQuery](https://core.telegram.org/bots/api#answercallbackquery) принимает только обычный текст без `parse_mode` и entities: Custom Emoji в коротких всплывающих уведомлениях не вставляются. Загрузка, обработка, публикация, добавление и удаление показывают HTML-статус с Custom Emoji, затем обновляют его сообщением об успехе или ошибке. Методы создания и управления наборами сохранены.
 
 Тесты `test_ui.py` проверяют корректность HTML, экранирование, ID и поля кнопок, лимит callback, смену набора, отключение цвета и fallback при отказе API; сквозной тест Dispatcher проходит загрузку, экран настройки, создание, редактирование и проверку доступа. Live-проверка восьми ID выполнена без отправки сообщений; фактическая доставка Custom Emoji и вид в светлой/тёмной теме требуют проверки в Telegram после запуска обновлённого бота.
+
+## CI/CD и VPS
+
+Настройка GitHub Actions: [docs/CI_CD.md](docs/CI_CD.md). Первая установка: [docs/SERVER_SETUP.md](docs/SERVER_SETUP.md). Подтверждение digest: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). Резервные копии и откат: [docs/BACKUP_RESTORE.md](docs/BACKUP_RESTORE.md), [docs/ROLLBACK.md](docs/ROLLBACK.md).
+
+Готовность первого релиза: [docs/RELEASE_READINESS.md](docs/RELEASE_READINESS.md). Аудит Docker: [docs/IMAGE_SECURITY.md](docs/IMAGE_SECURITY.md).

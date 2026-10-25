@@ -1,0 +1,33 @@
+name: premium-${DEPLOY_ENV:?set DEPLOY_ENV}
+services:
+  bot:
+    image: ${BOT_IMAGE:?digest required}
+    env_file: ${APP_ENV:?set APP_ENV}
+    environment:
+      DATA_DIR: /app/data
+      FFMPEG_PATH: ffmpeg
+      FFPROBE_PATH: ffprobe
+    volumes:
+      - ${DATA_PATH:?set DATA_PATH}:/app/data
+    user: "10001:10001"
+    read_only: true
+    tmpfs: ["/tmp:size=256m,mode=1777"]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 90s
+    mem_limit: 3g
+    cpus: 1.8
+    pids_limit: 256
+    healthcheck:
+      test: [CMD, python, -m, services.runtime_health]
+      interval: 20s
+      timeout: 15s
+      retries: 5
+      start_period: 120s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

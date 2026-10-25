@@ -14,3 +14,13 @@ reports/load-test/data/
 reports/load-test/media/
 reports/load-test/models/
 
+
+.env.*
+!.env.example
+*.sqlite*
+*.db
+*.bak
+backups/
+*.pem
+*.key
+reports/cicd/

@@ -368,8 +368,10 @@ class TaskQueueManager:
             with suppress(asyncio.CancelledError):
                 await self.scheduler
         tasks = [task for _, task in self.running.values()]
-        for task in tasks:
-            task.cancel()
+        if tasks:
+            _, pending = await asyncio.wait(tasks, timeout=30)
+            for task in pending:
+                task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
 
     async def stats(self):
