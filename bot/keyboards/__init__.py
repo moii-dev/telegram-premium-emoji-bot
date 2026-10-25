@@ -16,11 +16,12 @@ def button(text, data, style=None, icon=None):
             "packs": "packs",
             "pack": "packs",
             "help": "help",
-            "selectdelete": "error",
-            "bulkdelete": "error",
-            "clearpack": "error",
-            "destroyask": "error",
-            "destroypack": "error",
+            "selectdelete": "remove",
+            "delete": "trash",
+            "bulkdelete": "trash",
+            "clearpack": "trash",
+            "destroyask": "trash",
+            "destroypack": "trash",
             "stopadd": "error",
             "canceldelete": "error",
             "resetdelete": "settings",
@@ -78,7 +79,7 @@ def background(eid):
         [
             [button("Сохранить исходный фон", f"apply:{eid}:bgkeep", "success")],
             [button("Удалить фон", f"apply:{eid}:bgremove", "primary")],
-            [button("Назад", f"configure:{eid}")],
+            [button("Назад", f"configure:{eid}", icon="back")],
         ]
     )
 

@@ -26,10 +26,12 @@ async def operation(message, title):
     context = current_task.get()
     status = None
     if context:
-        row = await context['manager'].get(context['row']['id'])
-        if row['message_id']:
-            status = Message(message_id=row['message_id'], date=message.date, chat=message.chat).as_(message.bot)
-            context['owns_status'] = True
+        row = await context["manager"].get(context["row"]["id"])
+        if row["message_id"]:
+            status = Message(message_id=row["message_id"], date=message.date, chat=message.chat).as_(
+                message.bot
+            )
+            context["owns_status"] = True
     status = status or await message.answer(
         ui.notice(title, "Это может занять некоторое время…", "processing"), parse_mode="HTML"
     )
@@ -93,18 +95,22 @@ async def show(message, uid, eid, db, editing=False, emojis=None, configuring=Fa
 
 @router.message(CommandStart())
 @router.message(Command("cancel"))
-async def start(message: Message, state: FSMContext):
+async def start(message: Message, state: FSMContext, chat_ui=None):
+    sent = await message.answer(ui.home(), parse_mode="HTML", reply_markup=home())
     await state.clear()
-    await message.answer(ui.home(), parse_mode="HTML", reply_markup=home())
+    if chat_ui:
+        await chat_ui.replace(message.from_user.id, message.chat.id, sent.message_id)
 
 
 @router.message(Command("help"))
-async def help_command(message: Message):
-    await message.answer(ui.help_text(), parse_mode="HTML", reply_markup=home())
+async def help_command(message: Message, chat_ui=None):
+    sent = await message.answer(ui.help_text(), parse_mode="HTML", reply_markup=home())
+    if chat_ui:
+        await chat_ui.replace(message.from_user.id, message.chat.id, sent.message_id)
 
 
 @router.callback_query(F.data.in_({"home", "new", "newpack", "settings", "help", "packs"}))
-async def menu(call: CallbackQuery, state: FSMContext, db, bot, stickers):
+async def menu(call: CallbackQuery, state: FSMContext, db, bot, stickers, chat_ui=None):
     await call.answer()
     await state.clear()
     action = call.data
@@ -141,7 +147,11 @@ async def menu(call: CallbackQuery, state: FSMContext, db, bot, stickers):
         packs = await db.packs(call.from_user.id, bot.id)
         await call.message.edit_text(
             ui.notice(
-                "Мои наборы", "Выбери набор." if packs else "У вас пока нет наборов эмодзи.\n\nСоздайте первый набор, чтобы\nдобавлять собственные Premium Emoji.", "packs"
+                "Мои наборы",
+                "Выбери набор."
+                if packs
+                else "У вас пока нет наборов эмодзи.\n\nСоздайте первый набор, чтобы\nдобавлять собственные Premium Emoji.",
+                "packs",
             ),
             parse_mode="HTML",
             reply_markup=keyboard(
@@ -152,6 +162,8 @@ async def menu(call: CallbackQuery, state: FSMContext, db, bot, stickers):
                 ]
             ),
         )
+    if chat_ui:
+        await chat_ui.replace(call.from_user.id, call.message.chat.id, call.message.message_id)
 
 
 @router.callback_query(F.data.startswith("preset:"))
@@ -177,7 +189,9 @@ async def upload(message: Message, state: FSMContext, db, emojis, settings, bot)
         raw = LimitedBuffer(settings.max_file_mb * 1024**2)
         await bot.download(file, destination=raw)
         opts = Options(**await db.options(message.from_user.id))
-        eid = await emojis.create(message.from_user.id, raw.getvalue(), opts, message.media_group_id, source_file_id=file.file_id)
+        eid = await emojis.create(
+            message.from_user.id, raw.getvalue(), opts, message.media_group_id, source_file_id=file.file_id
+        )
         await status.edit_text(
             ui.notice("Фотография загружена", "Настрой изображение ниже.", "photo"), parse_mode="HTML"
         )
@@ -191,7 +205,7 @@ async def history(call: CallbackQuery, db):
     rows = await db.history(call.from_user.id, offset)
     buttons = [[(f"Эмодзи #{r['id']}", f"show:{r['id']}")] for r in rows]
     if offset:
-        buttons.append([("← Назад", f"history:{max(0, offset - 10)}")])
+        buttons.append([("Назад", f"history:{max(0, offset - 10)}", None, "back")])
     if len(rows) == 10:
         buttons.append([("Далее →", f"history:{offset + 10}")])
     await call.message.answer(
@@ -343,7 +357,7 @@ async def pack_view(call: CallbackQuery, stickers):
         for i in range(start, min(start + 10, len(live.stickers)))
     ]
     if page:
-        rows.append([("← Назад", f"pack:{pid}:{page - 1}")])
+        rows.append([("Назад", f"pack:{pid}:{page - 1}", None, "back")])
     if start + 10 < len(live.stickers):
         rows.append([("Далее →", f"pack:{pid}:{page + 1}")])
     rows.extend(
@@ -387,7 +401,7 @@ async def item(call: CallbackQuery, stickers):
         reply_markup=keyboard(
             [
                 [("Удалить эмодзи", f"delete:{pid}:{index}:{sticker.file_unique_id}", "danger")],
-                [("Назад", f"pack:{pid}:0")],
+                [("Назад", f"pack:{pid}:0", None, "back")],
             ]
         ),
     )
@@ -407,13 +421,13 @@ async def delete(call: CallbackQuery, stickers):
 
 
 @router.callback_query(F.data.startswith("rename:"))
-async def rename(call: CallbackQuery, state: FSMContext, db, bot):
+async def rename(call: CallbackQuery, state: FSMContext, db, bot, chat_ui=None):
     await db.pack(call.from_user.id, int(call.data.split(":")[1]), bot.id)
     await call.answer()
     await state.clear()
     await state.set_state(Flow.rename)
     await state.update_data(pid=int(call.data.split(":")[1]))
-    await call.message.answer(
+    await call.message.edit_text(
         ui.notice(
             "Название набора",
             "Введи новое название. Username бота будет добавлен автоматически; максимум 64 символа вместе с ним.",
@@ -422,19 +436,28 @@ async def rename(call: CallbackQuery, state: FSMContext, db, bot):
         parse_mode="HTML",
         reply_markup=cancel(),
     )
+    if chat_ui:
+        await chat_ui.replace(call.from_user.id, call.message.chat.id, call.message.message_id)
 
 
 @router.message(Flow.rename, F.text)
-async def rename_title(message: Message, state: FSMContext, stickers):
+async def rename_title(message: Message, state: FSMContext, stickers, chat_ui=None):
+    from bot.handlers.workspace import pack_screen
+
     data = await state.get_data()
     await stickers.rename(message.from_user.id, data["pid"], message.text.strip())
+    text, markup = await pack_screen(message.from_user.id, data["pid"], stickers)
+    sent = await message.answer(text, parse_mode="HTML", reply_markup=markup)
     await state.clear()
-    await message.answer(ui.notice("Название обновлено"), parse_mode="HTML", reply_markup=home())
+    if chat_ui:
+        await chat_ui.replace(message.from_user.id, message.chat.id, sent.message_id)
 
 
 @router.message()
-async def fallback(message: Message):
-    await message.answer(ui.home(), parse_mode="HTML", reply_markup=home())
+async def fallback(message: Message, chat_ui=None):
+    sent = await message.answer(ui.home(), parse_mode="HTML", reply_markup=home())
+    if chat_ui:
+        await chat_ui.replace(message.from_user.id, message.chat.id, sent.message_id)
 
 
 @router.callback_query()
@@ -443,12 +466,12 @@ async def old_button(call: CallbackQuery):
 
 
 @router.error()
-async def on_error(event: ErrorEvent):
+async def on_error(event: ErrorEvent, state=None, chat_ui=None):
     exc = event.exception
     from services.task_context import current_task
 
     if current_task.get():
-        current_task.get()['failed'] = exc
+        current_task.get()["failed"] = exc
         return True
     if isinstance(exc, ValueError):
         text = str(exc)
@@ -479,6 +502,22 @@ async def on_error(event: ErrorEvent):
     )
     if message:
         try:
+            if (
+                chat_ui
+                and state
+                and event.update.message
+                and isinstance(exc, ValueError)
+                and await state.get_state()
+                in {
+                    Flow.new_title.state,
+                    Flow.title.state,
+                    Flow.rename.state,
+                    Flow.clip.state,
+                    Flow.delete.state,
+                }
+            ):
+                await chat_ui.warning(message, ui.notice("Не удалось выполнить действие", text, "error"))
+                return True
             await message.answer(
                 ui.notice("Не удалось выполнить действие", text, "error"),
                 parse_mode="HTML",

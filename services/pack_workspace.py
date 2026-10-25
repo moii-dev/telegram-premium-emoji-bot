@@ -6,6 +6,7 @@ import logging
 import re
 import time
 from collections import defaultdict
+from contextvars import Context
 
 from aiogram.exceptions import TelegramBadRequest
 
@@ -39,6 +40,9 @@ class PackWorkspace:
         self.stickers, self.db, self.bot = stickers, stickers.db, stickers.bot
         self.locks = defaultdict(asyncio.Lock)
         self.last_progress = {}
+        self.progress_locks = defaultdict(asyncio.Lock)
+        self.progress_timers = {}
+        self.progress_tasks = set()
 
     async def session(self, uid, sid):
         rows = await self.db.rows(
@@ -115,7 +119,37 @@ class PackWorkspace:
             await self.progress(row["user_id"], session["session_id"])
         return True
 
-    async def progress(self, uid, sid):
+    def _schedule_progress(self, uid, sid, delay):
+        if sid in self.progress_timers:
+            return
+
+        def refresh():
+            self.progress_timers.pop(sid, None)
+            task = asyncio.create_task(self.progress(uid, sid, force=True), context=Context())
+            self.progress_tasks.add(task)
+            task.add_done_callback(self._progress_finished)
+
+        self.progress_timers[sid] = asyncio.get_running_loop().call_later(delay, refresh, context=Context())
+
+    def _progress_finished(self, task):
+        self.progress_tasks.discard(task)
+        if not task.cancelled() and task.exception():
+            logger.info("Deferred progress unavailable: %s", type(task.exception()).__name__)
+
+    async def close(self):
+        for timer in self.progress_timers.values():
+            timer.cancel()
+        self.progress_timers.clear()
+        tasks = list(self.progress_tasks)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+    async def progress(self, uid, sid, force=False):
+        async with self.progress_locks[sid]:
+            await self._progress(uid, sid, force)
+
+    async def _progress(self, uid, sid, force):
         session = await self.session(uid, sid)
         items = await self.db.rows("SELECT * FROM pack_inputs WHERE session_id=?", (sid,))
         done = sum(i["status"] == "done" for i in items)
@@ -123,9 +157,13 @@ class PackWorkspace:
         errors = [i for i in items if i["status"] == "error"]
         remaining = len(items) - done - existing - len(errors)
         now = time.monotonic()
-        if remaining and now - self.last_progress.get(sid, 0) < 3:
+        elapsed = now - self.last_progress.get(sid, 0)
+        if remaining and not force and elapsed < 3:
+            self._schedule_progress(uid, sid, 3 - elapsed)
             return
-        self.last_progress[sid] = now
+        timer = self.progress_timers.pop(sid, None)
+        if timer:
+            timer.cancel()
         detail = f"Получено: {len(items)}\nГотово: {done}\nОсталось: {remaining}"
         rows = [[("Отменить", f"stopadd:{sid}", "danger")]]
         title = "Добавление эмодзи"
@@ -147,15 +185,50 @@ class PackWorkspace:
         if errors:
             detail += "\n\n" + "\n".join(f"{i['input_key']}: {i['error']}" for i in errors[:8])
         try:
-            await self.bot.edit_message_text(
-                chat_id=session["chat_id"],
-                message_id=session["message_id"],
-                text=ui.notice(
-                    title, detail[:3500], "success" if not remaining and not errors else "processing"
-                ),
-                reply_markup=keyboard(rows),
-                parse_mode="HTML",
+            from bot.chat_ui import ChatUI
+
+            chat_ui = ChatUI(self.db, self.bot)
+            text = ui.notice(
+                title, detail[:3500], "success" if not remaining and not errors else "processing"
             )
+            markup = keyboard(rows)
+            latest_input = max((int(i["input_key"].split(":")[1]) for i in items), default=0)
+            previous = await self.db.rows("SELECT * FROM pack_progress WHERE session_id=?", (sid,))
+            old_id = session["message_id"]
+            if latest_input > old_id:
+                # Send below the latest upload before retiring the old instruction/progress.
+                sent = await self.bot.send_message(
+                    chat_id=session["chat_id"], text=text, reply_markup=markup, parse_mode="HTML"
+                )
+                session["message_id"] = sent.message_id
+                await self.db.execute(
+                    "UPDATE pack_sessions SET message_id=? WHERE id=?", (sent.message_id, sid)
+                )
+                await chat_ui.forget(session["chat_id"], old_id)
+                was_result = bool(previous and previous[0]["message_id"] == old_id and previous[0]["final"])
+                legacy_result = not previous and any(i["status"] != "pending" for i in items)
+                if not was_result and not legacy_result:
+                    await chat_ui.delete(session["chat_id"], old_id)
+            else:
+                try:
+                    await self.bot.edit_message_text(
+                        chat_id=session["chat_id"],
+                        message_id=old_id,
+                        text=text,
+                        reply_markup=markup,
+                        parse_mode="HTML",
+                    )
+                except TelegramBadRequest as exc:
+                    if "message is not modified" not in exc.message.lower():
+                        raise
+            self.last_progress[sid] = now
+            await self.db.execute(
+                "INSERT OR REPLACE INTO pack_progress VALUES (?,?,?)",
+                (sid, session["message_id"], int(not remaining)),
+            )
+            if not remaining:
+                await chat_ui.forget(session["chat_id"], session["message_id"])
+
         except Exception as exc:  # noqa: BLE001 - persist partial results or ignore progress delivery
             logger.info("Pack progress unavailable: %s", type(exc).__name__)
 

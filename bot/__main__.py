@@ -14,6 +14,7 @@ from aiogram.fsm.storage.memory import SimpleEventIsolation
 from aiogram.types import BotCommand
 
 from bot import emoji, keyboards
+from bot.chat_ui import ChatUI
 from bot.handlers.extensions import router as extensions_router
 from bot.handlers.main import router
 from bot.handlers.pack_creation import router as pack_creation_router
@@ -54,6 +55,7 @@ async def main():
     task = None
     batch = None
     queue = None
+    workspace = None
     try:
         me = await bot.get_me()
         keyboards.COLORED_BUTTONS = settings.colored_buttons
@@ -83,6 +85,7 @@ async def main():
             batch_processor=batch,
             importer=StickerPackImporter(bot, db, batch),
             task_queue=queue,
+            chat_ui=ChatUI(db, bot),
         )
         # Register outside built-in FSM middleware to bound tasks waiting on per-user locks.
         dp.update.outer_middleware(AdmissionMiddleware(settings.max_pending_jobs))
@@ -114,6 +117,8 @@ async def main():
             await queue.close()
         if batch:
             await batch.close()
+        if workspace:
+            await workspace.close()
         if task:
             task.cancel()
             with suppress(asyncio.CancelledError):

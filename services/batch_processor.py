@@ -328,6 +328,10 @@ class BatchProcessor:
                 reply_markup=keyboard(rows),
                 parse_mode="HTML",
             )
+            if final:
+                from bot.chat_ui import ChatUI
+
+                await ChatUI(self.db, self.bot).forget(job["chat_id"], job["message_id"])
         except Exception as exc:  # noqa: BLE001 - progress delivery must not stop a durable job
             logger.warning("Import progress delivery failed: %s", type(exc).__name__)
 

@@ -93,7 +93,7 @@ async def inspect_pack(message: Message, state: FSMContext, importer, db):
 
 
 @router.callback_query(F.data.startswith("importyes:"))
-async def confirm_import(call: CallbackQuery, state: FSMContext, importer, db, batch_processor):
+async def confirm_import(call: CallbackQuery, state: FSMContext, importer, db, batch_processor, chat_ui=None):
     await call.answer()
     rows = await db.rows(
         "SELECT * FROM import_confirmations WHERE id=? AND user_id=?",
@@ -109,7 +109,7 @@ async def confirm_import(call: CallbackQuery, state: FSMContext, importer, db, b
     )
     from bot.handlers.pack_creation import ask_title
 
-    await ask_title(call.message, state)
+    await ask_title(call.message, state, chat_ui)
 
 
 @router.callback_query(F.data.startswith("importcancel:"))
@@ -142,8 +142,9 @@ async def resume_import(call: CallbackQuery, db, bot, batch_processor):
     await call.answer("Операция продолжится с сохранённого места")
 
 
-async def save_video(uid, raw, suffix, emojis, video_emoji, start=0, duration=3, source_path=None,
-                     source_file_id=None):
+async def save_video(
+    uid, raw, suffix, emojis, video_emoji, start=0, duration=3, source_path=None, source_file_id=None
+):
     digest = hashlib.sha256(raw).hexdigest()
     result = emojis.root / (hashlib.sha256(f"{digest}:{start}:{duration}".encode()).hexdigest() + ".webm")
     if not result.exists():
@@ -215,7 +216,9 @@ async def upload(
             eid = await save_video(uid, raw, suffix, emojis, video_emoji, source_file_id=file.file_id)
         except (ValueError, TimeoutError):
             eid = await db.add_emoji(
-                uid, "telegram:" + file.file_id, "",
+                uid,
+                "telegram:" + file.file_id,
+                "",
                 {"pending_video": True, "source_suffix": suffix},
             )
             await status.edit_text(
@@ -253,28 +256,32 @@ async def watch(call: CallbackQuery, db):
 
 
 @router.callback_query(F.data.startswith("clip:"))
-async def clip(call: CallbackQuery, state: FSMContext, db):
+async def clip(call: CallbackQuery, state: FSMContext, db, chat_ui=None):
     eid = int(call.data.split(":")[1])
     await db.emoji(call.from_user.id, eid)
     await call.answer()
     await state.set_state(Flow.clip)
     await state.update_data(clip_eid=eid)
-    await call.message.answer(
+    sent = await call.message.answer(
         ui.notice(
             "Выбрать фрагмент",
             "Введите начало и длительность в секундах, например: 5 2.5. Максимум 3 секунды.",
         ),
         reply_markup=cancel(),
     )
+    await state.update_data(clip_prompt=sent.message_id)
+    if chat_ui:
+        await chat_ui.replace(call.from_user.id, call.message.chat.id, sent.message_id)
 
 
 @router.message(Flow.clip, F.text)
-async def clip_text(message: Message, state: FSMContext, db, emojis, video_emoji):
+async def clip_text(message: Message, state: FSMContext, db, emojis, video_emoji, chat_ui=None):
     try:
         start, duration = map(float, message.text.replace(",", ".").split())
     except ValueError as exc:
         raise ValueError("Введите два числа: начало и длительность, например 5 2.5.") from exc
-    record = await db.emoji(message.from_user.id, (await state.get_data())["clip_eid"])
+    data = await state.get_data()
+    record = await db.emoji(message.from_user.id, data["clip_eid"])
     suffix = await emojis.source_suffix(record)
     raw = await emojis.source_bytes(record)
     file_id = await emojis.source_file_id(record)
@@ -289,10 +296,13 @@ async def clip_text(message: Message, state: FSMContext, db, emojis, video_emoji
         source_path=record["source"] if not file_id else None,
         source_file_id=file_id,
     )
-    await state.clear()
     result = await db.emoji(message.from_user.id, eid)
     await message.answer_document(
         FSInputFile(result["result"]),
         caption=ui.notice("Анимированный эмодзи готов!", "Выбранный фрагмент готов к добавлению."),
         reply_markup=result_buttons(eid, True),
     )
+
+    await state.clear()
+    if chat_ui:
+        await chat_ui.retire(message.chat.id, data.get("clip_prompt"))

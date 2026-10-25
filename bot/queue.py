@@ -7,6 +7,7 @@ from aiogram.filters import Command
 from aiogram.types import Message, Update
 
 from bot import templates as ui
+from bot.chat_ui import ChatUI
 from bot.keyboards import keyboard
 from bot.states import Flow
 from services.task_context import current_task
@@ -48,6 +49,16 @@ class QueueUI:
                     job = jobs[0]
                     job["queue_error"] = row["error_message"]
                     await self.batch.progress(job, json.loads(job["payload"]), final=True)
+            return
+        if (
+            row["task_type"] == TaskType.PACK_EDIT
+            and state == "COMPLETED"
+            and context
+            and context.get("result_delivered")
+            and row["message_id"]
+            and row["message_id"] != context["result_delivered"]
+            and await ChatUI(context["manager"].db, self.bot).delete(row["chat_id"], row["message_id"])
+        ):
             return
         if row["task_type"] == TaskType.STICKER_PACK or (
             state == "COMPLETED" and context and context.get("owns_status")

@@ -126,6 +126,10 @@ class PhotoAlbum:
                 parse_mode="HTML",
                 reply_markup=keyboard(rows) if rows else None,
             )
+            if final:
+                from bot.chat_ui import ChatUI
+
+                await ChatUI(self.db, self.bot).forget(job["chat_id"], job["message_id"])
         except TelegramAPIError as exc:
             logger.warning("Album progress delivery failed: %s", type(exc).__name__)
 
@@ -155,7 +159,10 @@ class PhotoAlbum:
                         item["file_id"], destination=buffer, timeout=self.settings.media_timeout
                     )
                     item["eid"] = await self.instant.create(
-                        job["user_id"], buffer.getvalue(), f"album:{job['id']}", source_file_id=item["file_id"]
+                        job["user_id"],
+                        buffer.getvalue(),
+                        f"album:{job['id']}",
+                        source_file_id=item["file_id"],
                     )
             except Exception as exc:  # noqa: BLE001 - isolate individual photos
                 logger.warning("Album photo failed: %s", type(exc).__name__)

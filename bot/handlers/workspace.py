@@ -33,7 +33,7 @@ def sources(sid, pid=None):
     )
 
 
-async def show_sources(message, state, workspace, uid, sid):
+async def show_sources(message, state, workspace, uid, sid, chat_ui=None):
     session = await workspace.session(uid, sid)
     await state.set_state(Flow.add)
     await state.update_data(session_id=sid)
@@ -41,10 +41,12 @@ async def show_sources(message, state, workspace, uid, sid):
         ui.notice("Добавить эмодзи", "Что хотите добавить?", "create"),
         reply_markup=sources(sid, session["pack_id"]),
     )
+    if chat_ui:
+        await chat_ui.replace(uid, message.chat.id, message.message_id)
 
 
 @router.callback_query(F.data == "newpack")
-async def new_pack(call, state):
+async def new_pack(call, state, chat_ui=None):
     await call.answer()
     await state.clear()
     await state.set_state(Flow.new_title)
@@ -52,20 +54,31 @@ async def new_pack(call, state):
         ui.notice("Новый набор", "Как назовём ваш набор?\n\nНапример:\nМои реакции\nКотики\nМемы", "create"),
         reply_markup=keyboard([[("Отмена", "home", "danger")]]),
     )
+    if chat_ui:
+        await chat_ui.replace(call.from_user.id, call.message.chat.id, call.message.message_id)
 
 
 @router.message(Flow.new_title, F.text & ~F.text.startswith("/"))
-async def title(message, state, workspace, stickers):
+async def title(message, state, workspace, stickers, chat_ui=None):
     value = base_title(message.text, stickers.username)
     pack_title(value, stickers.username)  # Validate before accepting any uploads.
     status = await message.answer(ui.notice("Первый эмодзи", "Название сохранено. Добавьте первый эмодзи."))
     sid = await workspace.begin(message.from_user.id, message.chat.id, status.message_id, value)
     await state.clear()
-    await show_sources(status, state, workspace, message.from_user.id, sid)
+    await show_sources(status, state, workspace, message.from_user.id, sid, chat_ui)
 
 
 @router.message(Flow.new_title, ~F.text.startswith("/"))
-async def title_required(message):
+async def title_required(message, chat_ui=None):
+    if chat_ui:
+        await chat_ui.warning(
+            message,
+            ui.notice(
+                "Название набора", "Сначала введите название. После этого можно отправить первый эмодзи."
+            ),
+            reply_markup=keyboard([[("Отмена", "home", "danger")]]),
+        )
+        return
     await message.answer(
         ui.notice("Название набора", "Сначала введите название. После этого можно отправить первый эмодзи."),
         reply_markup=keyboard([[("Отмена", "home", "danger")]]),
@@ -73,7 +86,7 @@ async def title_required(message):
 
 
 @router.callback_query(F.data.startswith("beginadd:"))
-async def begin_add(call, state, workspace, stickers):
+async def begin_add(call, state, workspace, stickers, chat_ui=None):
     pid = int(call.data.split(":")[1])
     _, live = await stickers.get(call.from_user.id, pid)
     await call.answer()
@@ -81,17 +94,19 @@ async def begin_add(call, state, workspace, stickers):
         call.from_user.id, call.message.chat.id, call.message.message_id, live.title, pid
     )
     await state.clear()
-    await show_sources(call.message, state, workspace, call.from_user.id, sid)
+    await show_sources(call.message, state, workspace, call.from_user.id, sid, chat_ui)
 
 
 @router.callback_query(F.data.startswith("sources:"))
-async def source_menu(call, state, workspace):
+async def source_menu(call, state, workspace, chat_ui=None):
     await call.answer()
-    await show_sources(call.message, state, workspace, call.from_user.id, int(call.data.split(":")[1]))
+    await show_sources(
+        call.message, state, workspace, call.from_user.id, int(call.data.split(":")[1]), chat_ui
+    )
 
 
 @router.callback_query(F.data.startswith("source:"))
-async def source(call, state, workspace):
+async def source(call, state, workspace, chat_ui=None):
     _, sid, kind = call.data.split(":")
     session = await workspace.session(call.from_user.id, int(sid))
     if session["cancelled"]:
@@ -111,7 +126,7 @@ async def source(call, state, workspace):
         "sticker": "Отправьте один или несколько стикеров из Telegram.\nМожно отправлять их подряд.\n\nГотовые Premium Emoji тоже можно отправить сообщением — импортируем доступные исходники.",
         "pack": "Отправьте ссылку на набор стикеров Telegram.\nМы преобразуем его содержимое в Premium Emoji.",
     }
-    rows = [[("Назад", f"sources:{sid}")], [("Отменить", f"stopadd:{sid}", "danger")]]
+    rows = [[("Назад", f"sources:{sid}", None, "back")], [("Отменить", f"stopadd:{sid}", "danger")]]
     if kind == "photo":
         rows.insert(
             0,
@@ -125,13 +140,15 @@ async def source(call, state, workspace):
     await call.message.edit_text(
         ui.notice(titles[kind], instructions[kind], "create"), reply_markup=keyboard(rows)
     )
+    if chat_ui:
+        await chat_ui.replace(call.from_user.id, call.message.chat.id, call.message.message_id)
     await workspace.db.execute(
         "UPDATE pack_sessions SET message_id=? WHERE id=?", (call.message.message_id, int(sid))
     )
 
 
 @router.callback_query(F.data.startswith("togglebg:"))
-async def toggle_background(call, state, workspace):
+async def toggle_background(call, state, workspace, chat_ui=None):
     sid = int(call.data.split(":")[1])
     await workspace.session(call.from_user.id, sid)
     data = await state.get_data()
@@ -139,7 +156,7 @@ async def toggle_background(call, state, workspace):
         raise ValueError("Кнопка устарела. Выберите источник заново.")
     await state.update_data(remove_bg=not data.get("remove_bg", False))
     # Reuse the source screen, without another message.
-    await source(call.model_copy(update={"data": f"source:{sid}:photo"}), state, workspace)
+    await source(call.model_copy(update={"data": f"source:{sid}:photo"}), state, workspace, chat_ui)
 
 
 @router.callback_query(F.data.startswith("stopadd:"))
@@ -157,7 +174,7 @@ async def stop_add(call, state, workspace, task_queue):
 
 
 @router.message(Flow.add, F.text.regexp(r"^(?:https?://)?(?:t\.me|telegram\.me)/addstickers/"))
-async def import_link(message, state, workspace, importer):
+async def import_link(message, state, workspace, importer, chat_ui=None):
     data = await state.get_data()
     session = await workspace.session(message.from_user.id, data["session_id"])
     pack = await importer.inspect(message.text)
@@ -167,7 +184,7 @@ async def import_link(message, state, workspace, importer):
         "INSERT INTO import_confirmations(user_id,source,split) VALUES (?,?,0)",
         (message.from_user.id, pack.name),
     )
-    await message.answer(
+    sent = await message.answer(
         ui.notice(
             "Импорт стикерпака",
             f"{pack.title}\nСтикеров: {len(pack.stickers)}\n\nПодтвердите разрешение на преобразование и повторную публикацию.",
@@ -179,10 +196,19 @@ async def import_link(message, state, workspace, importer):
             ]
         ),
     )
+    if chat_ui:
+        await chat_ui.replace(message.from_user.id, message.chat.id, sent.message_id)
+    pending = await workspace.db.rows(
+        "SELECT 1 FROM pack_inputs WHERE session_id=? AND status='pending'", (session["id"],)
+    )
+    if not pending:
+        await workspace.db.execute(
+            "UPDATE pack_sessions SET message_id=? WHERE id=?", (sent.message_id, session["id"])
+        )
 
 
 @router.callback_query(F.data.startswith("importinto:"))
-async def import_confirm(call, workspace, importer, batch_processor):
+async def import_confirm(call, workspace, importer, batch_processor, chat_ui=None):
     _, sid, cid = call.data.split(":")
     confirmations = await workspace.db.rows(
         "SELECT source FROM import_confirmations WHERE id=? AND user_id=?", (int(cid), call.from_user.id)
@@ -203,6 +229,8 @@ async def import_confirm(call, workspace, importer, batch_processor):
         title=session["title"],
         target_session=int(sid),
     )
+    if chat_ui:
+        await chat_ui.forget(call.message.chat.id, call.message.message_id)
     job = (await workspace.db.rows("SELECT * FROM import_jobs WHERE id=?", (jid,)))[0]
     await batch_processor.progress(job, json.loads(job["payload"]), final=job["status"] == "done")
 
@@ -335,15 +363,11 @@ async def upload(
             await workspace.progress(uid, sid)
 
 
-@router.callback_query(F.data.startswith("pack:"))
-async def pack_view(call, state, stickers):
-    pid = int(call.data.split(":")[1])
-    pack, live = await stickers.get(call.from_user.id, pid)
-    await call.answer()
-    await state.clear()
-    await call.message.edit_text(
+async def pack_screen(uid, pid, stickers):
+    pack, live = await stickers.get(uid, pid)
+    return (
         ui.pack(live.title, len(live.stickers), pack["name"]),
-        reply_markup=keyboard(
+        keyboard(
             [
                 [("Добавить", f"beginadd:{pid}", "success")],
                 [("Удалить", f"selectdelete:{pid}", "primary")],
@@ -356,10 +380,21 @@ async def pack_view(call, state, stickers):
                     )
                 ],
                 [("Переименовать", f"rename:{pid}")],
-                [("Назад", "packs")],
+                [("Назад", "packs", None, "back")],
             ]
         ),
     )
+
+
+@router.callback_query(F.data.startswith("pack:"))
+async def pack_view(call, state, stickers, chat_ui=None):
+    pid = int(call.data.split(":")[1])
+    text, markup = await pack_screen(call.from_user.id, pid, stickers)
+    await call.answer()
+    await state.clear()
+    await call.message.edit_text(text, reply_markup=markup)
+    if chat_ui:
+        await chat_ui.replace(call.from_user.id, call.message.chat.id, call.message.message_id)
 
 
 def deletion_buttons(oid, pid, count=0):
@@ -415,7 +450,7 @@ async def deletion(workspace, uid, oid):
 
 
 @router.message(Flow.delete, ~F.text.startswith("/"))
-async def select_delete(message, state, workspace, stickers):
+async def select_delete(message, state, workspace, stickers, chat_ui=None):
     data = await state.get_data()
     operation = await deletion(workspace, message.from_user.id, data["delete_id"])
     if operation["status"] != "selecting":
@@ -424,7 +459,11 @@ async def select_delete(message, state, workspace, stickers):
     if len(ids) > 400:
         raise ValueError("Выберите до 400 уникальных эмодзи за одну операцию.")
     if not ids:
-        await message.answer("Отправьте именно Premium Emoji: обычные символы не содержат custom_emoji_id.")
+        text = "Отправьте именно Premium Emoji: обычные символы не содержат custom_emoji_id."
+        if chat_ui:
+            await chat_ui.warning(message, text)
+        else:
+            await message.answer(text)
         return
     _, live = await stickers.get(message.from_user.id, operation["pack_id"])
     found = len(set(ids) & {s.custom_emoji_id for s in live.stickers})
@@ -440,6 +479,8 @@ async def select_delete(message, state, workspace, stickers):
         ),
         reply_markup=deletion_buttons(operation["id"], operation["pack_id"], found),
     )
+    if chat_ui:
+        await chat_ui.clear_warning(message.from_user.id, message.chat.id)
 
 
 @router.callback_query(F.data.startswith("resetdelete:"))
@@ -476,7 +517,7 @@ async def cancel_delete(call, state, workspace, stickers, task_queue=None):
 
 
 @router.callback_query(F.data.startswith("bulkdelete:"))
-async def bulk_delete(call, workspace):
+async def bulk_delete(call, workspace, chat_ui=None):
     await call.answer()
     pid, results = await workspace.delete_many(call.from_user.id, int(call.data.split(":")[1]))
     removed = sum(v == "Удалён" for v in results.values())
@@ -488,6 +529,13 @@ async def bulk_delete(call, workspace):
     if any("Последний" in f for f in failures):
         rows.insert(0, [("Удалить сам набор…", f"destroyask:{pid}", "danger")])
     await call.message.edit_text(ui.notice("Результат удаления", detail[:3500]), reply_markup=keyboard(rows))
+    from services.task_context import current_task
+
+    if current_task.get():
+        current_task.get()["result_delivered"] = call.message.message_id
+    if chat_ui:
+        await chat_ui.forget(call.message.chat.id, call.message.message_id)
+        await chat_ui.clear_warning(call.from_user.id, call.message.chat.id)
 
 
 @router.callback_query(F.data.startswith("destroyask:"))

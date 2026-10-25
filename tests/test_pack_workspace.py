@@ -176,6 +176,7 @@ async def app(db, tmp_path):
         sticker=sticker,
     )
     yield result
+    await workspace.close()
     await bot.session.close()
 
 
@@ -742,3 +743,246 @@ async def test_delete_queue_freezes_selection_and_cancel_prevents_mutation(app):
     finally:
         await queue.close()
         await dp.fsm.events_isolation.close()
+
+
+async def test_new_pack_retires_title_prompt_and_validation_warning(app):
+    from aiogram.types import CallbackQuery
+
+    from bot.chat_ui import ChatUI
+
+    ui = ChatUI(app.db, app.bot)
+    call = CallbackQuery(
+        id="new",
+        from_user=message().from_user,
+        chat_instance="t",
+        message=message(99).as_(app.bot),
+        data="newpack",
+    ).as_(app.bot)
+    await ux.new_pack(call, app.state, ui)
+    await ux.title_required(photo(1).as_(app.bot), ui)
+    await ux.title_required(photo(2).as_(app.bot), ui)
+    await ux.title(message(3, text="Cats").as_(app.bot), app.state, app.workspace, app.stickers, ui)
+    deleted = [c.message_id for c in app.calls if c.__api_method__ == "deleteMessage"]
+    assert 99 in deleted
+    assert len(deleted) == 2  # One prompt and one reused validation message.
+    assert not set(deleted) & {1, 2, 3}
+    assert not await app.db.rows("SELECT * FROM chat_screens WHERE role='warning'")
+
+
+async def test_rename_replaces_prompt_with_updated_pack_card(app):
+    from aiogram.types import CallbackQuery
+
+    from bot.chat_ui import ChatUI
+    from bot.handlers.main import rename, rename_title
+
+    pack, _ = await populated(app)
+    ui = ChatUI(app.db, app.bot)
+    call = CallbackQuery(
+        id="rename",
+        from_user=message().from_user,
+        chat_instance="t",
+        message=message(99).as_(app.bot),
+        data=f"rename:{pack['id']}",
+    ).as_(app.bot)
+
+    # Simulate the Telegram title mutation used by the real service.
+    async def change_title(uid, pid, title):
+        app.remote[pack["name"]] = app.remote[pack["name"]].model_copy(update={"title": title})
+
+    app.stickers.rename = AsyncMock(side_effect=change_title)
+    await rename(call, app.state, app.db, app.bot, ui)
+    await rename_title(message(2, text="New title").as_(app.bot), app.state, app.stickers, ui)
+    sent = [c for c in app.calls if c.__api_method__ == "sendMessage"][-1]
+    assert "New title" in sent.text
+    assert any(
+        b.callback_data == f"beginadd:{pack['id']}" for row in sent.reply_markup.inline_keyboard for b in row
+    )
+    assert 99 in [c.message_id for c in app.calls if c.__api_method__ == "deleteMessage"]
+
+
+async def test_import_confirmation_retires_instructions_and_preserves_progress(app):
+    from aiogram.types import CallbackQuery
+
+    from bot.chat_ui import ChatUI
+
+    sid = await begin(app)
+    ui = ChatUI(app.db, app.bot)
+    await ui.replace(1, 1, 99)
+    source = app.sticker("red").model_copy(update={"type": "regular", "custom_emoji_id": None, "emoji": "🙂"})
+    app.remote["cats"] = StickerSet(name="cats", title="Cats", sticker_type="regular", stickers=[source])
+    await ux.import_link(
+        message(text="https://t.me/addstickers/cats").as_(app.bot), app.state, app.workspace, app.importer, ui
+    )
+    screen = (await app.db.rows("SELECT message_id FROM chat_screens WHERE role='screen'"))[0]["message_id"]
+    assert screen != 99
+    assert (await app.workspace.session(1, sid))["message_id"] == screen
+    assert 99 in [c.message_id for c in app.calls if c.__api_method__ == "deleteMessage"]
+    cid = (await app.db.rows("SELECT id FROM import_confirmations"))[0]["id"]
+    call = CallbackQuery(
+        id="import",
+        from_user=message().from_user,
+        chat_instance="t",
+        message=message(screen).as_(app.bot),
+        data=f"importinto:{sid}:{cid}",
+    ).as_(app.bot)
+    await ux.import_confirm(call, app.workspace, app.importer, app.batch, ui)
+    await ui.replace(1, 1, 3000)
+    assert screen not in [c.message_id for c in app.calls if c.__api_method__ == "deleteMessage"]
+
+
+async def test_completed_pack_edit_removes_only_queue_duplicate(app):
+    from aiogram.types import CallbackQuery
+
+    from bot.chat_ui import ChatUI
+
+    pack, live = await populated(app)
+    oid = await operation(app, pack["id"], [live.stickers[0].custom_emoji_id])
+    ui = ChatUI(app.db, app.bot)
+    await ui.replace(1, 1, 99)
+    queue = TaskQueueManager(app.db, app.settings, app.bot.id, QueueUI(app.bot, workspace=app.workspace))
+    await queue.initialize()
+    dp = Dispatcher(
+        storage=SQLiteStorage(app.db),
+        events_isolation=SimpleEventIsolation(),
+        disable_fsm=True,
+        workspace=app.workspace,
+        chat_ui=ui,
+    )
+    dp.update.outer_middleware(QueueFSM(dp.fsm))
+    dp.update.outer_middleware(QueueMiddleware(queue, dp, app.bot))
+    router = Router()
+    router.callback_query.register(ux.bulk_delete, F.data.startswith("bulkdelete:"))
+    dp.include_router(router)
+    call = CallbackQuery(
+        id="delete",
+        from_user=message().from_user,
+        chat_instance="t",
+        message=message(99),
+        data=f"bulkdelete:{oid}",
+    )
+    try:
+        await dp.feed_update(app.bot, Update(update_id=200, callback_query=call))
+        row = (await queue.pending())[0]
+        await queue.tick()
+        await asyncio.gather(*(t for _, t in list(queue.running.values())))
+        assert (await queue.get(row["id"]))["status"] == "COMPLETED"
+        deleted = [c.message_id for c in app.calls if c.__api_method__ == "deleteMessage"]
+        assert deleted == [row["message_id"]]
+        await ui.replace(1, 1, 3000)
+        assert 99 not in [c.message_id for c in app.calls if c.__api_method__ == "deleteMessage"]
+    finally:
+        await queue.close()
+        await dp.fsm.events_isolation.close()
+
+
+async def test_progress_moves_below_upload_and_keeps_user_files(app):
+    from bot.chat_ui import ChatUI
+
+    sid = await begin(app)
+    ui = ChatUI(app.db, app.bot)
+    await ui.replace(1, 1, 99)
+    app.bot.send_message = AsyncMock(return_value=message(101).as_(app.bot))
+    await app.workspace.admit(1, sid, [photo(100)])
+    await app.workspace.progress(1, sid)
+    assert (await app.workspace.session(1, sid))["message_id"] == 101
+    assert app.bot.send_message.await_count == 1
+    assert [c.message_id for c in app.calls if c.__api_method__ == "deleteMessage"] == [99]
+    await app.db.execute("UPDATE pack_inputs SET status='error',error='bad file' WHERE session_id=?", (sid,))
+    await app.workspace.progress(1, sid)
+    await ui.replace(1, 1, 3000)
+    assert 101 not in [c.message_id for c in app.calls if c.__api_method__ == "deleteMessage"]
+    assert 100 not in [c.message_id for c in app.calls if c.__api_method__ == "deleteMessage"]
+
+
+async def test_album_gets_one_progress_below_all_items(app):
+    sid = await begin(app)
+    app.bot.send_message = AsyncMock(return_value=message(111).as_(app.bot))
+    await app.workspace.admit(1, sid, [photo(n, media_group_id="album") for n in range(100, 110)])
+    await app.workspace.progress(1, sid)
+    assert app.bot.send_message.await_count == 1
+    assert (await app.workspace.session(1, sid))["message_id"] > 109
+    assert "Получено: 10" in app.bot.send_message.call_args.kwargs["text"]
+
+
+async def test_new_upload_relocates_pending_status_but_keeps_previous_final(app):
+    sid = await begin(app)
+    app.bot.send_message = AsyncMock(
+        side_effect=[message(101).as_(app.bot), message(104).as_(app.bot), message(107).as_(app.bot)]
+    )
+    await app.workspace.admit(1, sid, [photo(100)])
+    await app.workspace.progress(1, sid)
+    await app.workspace.admit(1, sid, [photo(103)])
+    await app.workspace.progress(1, sid)
+    assert sid in app.workspace.progress_timers  # Coalesce rapid uploads.
+    await app.workspace.progress(1, sid, force=True)
+    assert (await app.workspace.session(1, sid))["message_id"] == 104
+    assert 101 in [c.message_id for c in app.calls if c.__api_method__ == "deleteMessage"]
+    await app.db.execute("UPDATE pack_inputs SET status='error',error='bad file' WHERE session_id=?", (sid,))
+    await app.workspace.progress(1, sid)
+    await app.workspace.admit(1, sid, [photo(106)])
+    await app.workspace.progress(1, sid, force=True)
+    assert (await app.workspace.session(1, sid))["message_id"] == 107
+    assert 104 not in [c.message_id for c in app.calls if c.__api_method__ == "deleteMessage"]
+    assert not ({100, 103, 106} & {c.message_id for c in app.calls if c.__api_method__ == "deleteMessage"})
+
+
+async def test_progress_send_failure_keeps_instruction_and_destination(app):
+    from aiogram.exceptions import TelegramNetworkError
+    from aiogram.methods import SendMessage
+
+    sid = await begin(app)
+    await app.workspace.admit(1, sid, [photo(100)])
+    app.bot.send_message = AsyncMock(
+        side_effect=TelegramNetworkError(method=SendMessage(chat_id=1, text="x"), message="offline")
+    )
+    await app.workspace.progress(1, sid)
+    assert (await app.workspace.session(1, sid))["message_id"] == 99
+    assert not any(c.__api_method__ == "deleteMessage" for c in app.calls)
+
+
+async def test_deferred_progress_moves_down_even_while_queue_is_paused(app):
+    sid = await begin(app)
+    app.bot.send_message = AsyncMock(side_effect=[message(101).as_(app.bot), message(104).as_(app.bot)])
+    await app.workspace.admit(1, sid, [photo(100)])
+    await app.workspace.progress(1, sid)
+    await app.workspace.admit(1, sid, [photo(103)])
+    # Exercise the real deferred callback without making the suite wait three seconds.
+    app.workspace.last_progress[sid] -= 2.99
+    await app.workspace.progress(1, sid)
+    deadline = asyncio.get_running_loop().time() + 2
+    while app.bot.send_message.await_count < 2 and asyncio.get_running_loop().time() < deadline:
+        await asyncio.sleep(0.01)
+    assert app.bot.send_message.await_count == 2
+    # Wait for the UI-only task to finish its SQLite pointer update.
+    await asyncio.gather(*list(app.workspace.progress_tasks))
+    assert (await app.workspace.session(1, sid))["message_id"] == 104
+    assert 101 in [c.message_id for c in app.calls if c.__api_method__ == "deleteMessage"]
+
+
+async def test_clip_result_removes_only_its_prompt_not_new_menu(app, monkeypatch):
+    from bot.chat_ui import ChatUI
+    from bot.handlers import extensions
+
+    ui = ChatUI(app.db, app.bot)
+    original = await app.db.add_emoji(
+        1, "telegram:original", "", {"pending_video": True, "source_suffix": ".mp4"}
+    )
+    target = app.settings.data_dir / "result.webm"
+    target.write_bytes(b"converted")
+    result = await app.db.add_emoji(1, "telegram:original", str(target), {})
+    await app.state.set_state(Flow.clip)
+    await app.state.set_data({"clip_eid": original, "clip_prompt": 99})
+    await ui.replace(1, 1, 99)
+    # A queued clip may finish after the user has opened another menu.
+    await ui.replace(1, 1, 88)
+    app.calls.clear()
+    app.emojis.source_bytes = AsyncMock(return_value=b"original")
+    monkeypatch.setattr(extensions, "save_video", AsyncMock(return_value=result))
+    await extensions.clip_text(
+        message(100, text="0 1").as_(app.bot), app.state, app.db, app.emojis, app.video, ui
+    )
+    assert any(c.__api_method__ == "sendDocument" for c in app.calls)
+    assert [c.message_id for c in app.calls if c.__api_method__ == "deleteMessage"] == [99]
+    assert (await app.db.rows("SELECT message_id FROM chat_screens WHERE role='screen'"))[0][
+        "message_id"
+    ] == 88
