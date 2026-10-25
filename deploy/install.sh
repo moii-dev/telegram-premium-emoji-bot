@@ -49,7 +49,7 @@ cat > /etc/systemd/system/premium-update-$environment.timer <<EOF
 Description=Check local approval every 5 minutes
 [Timer]
 OnBootSec=2min
-OnUnitInactiveSec=5min
+OnCalendar=*-*-* *:0/5:00
 RandomizedDelaySec=30
 Persistent=true
 [Install]

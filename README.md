@@ -195,3 +195,5 @@ COLORED_BUTTONS=true
 Настройка GitHub Actions: [docs/CI_CD.md](docs/CI_CD.md). Первая установка: [docs/SERVER_SETUP.md](docs/SERVER_SETUP.md). Подтверждение digest: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). Резервные копии и откат: [docs/BACKUP_RESTORE.md](docs/BACKUP_RESTORE.md), [docs/ROLLBACK.md](docs/ROLLBACK.md).
 
 Готовность первого релиза: [docs/RELEASE_READINESS.md](docs/RELEASE_READINESS.md). Аудит Docker: [docs/IMAGE_SECURITY.md](docs/IMAGE_SECURITY.md).
+
+Фактический production-статус, сохранённые данные, backup и команды проверки: [docs/PRODUCTION_STATUS.md](docs/PRODUCTION_STATUS.md). Локальный прежний контейнер после переноса остановлен; development требует отдельного Telegram-токена.
