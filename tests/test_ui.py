@@ -80,7 +80,7 @@ def test_keyboards_serialize_bot_api_fields_and_callback_limits(catalog):
                 assert button.get("style") in {None, "success", "danger", "primary"}
                 if "icon_custom_emoji_id" in button:
                     assert button["icon_custom_emoji_id"] in {v[0] for v in emoji.DEFAULT_CATALOG.values()}
-    assert keyboards.home().inline_keyboard[0][0].style == "primary"
+    assert keyboards.home().inline_keyboard[0][0].style == "success"
     assert [row[0].style for row in keyboards.configure(1).inline_keyboard] == [
         "success",
         "primary",
@@ -156,7 +156,7 @@ async def test_permission_rejection_retries_without_emoji_and_preserves_styles(c
     assert await middleware(request, None, method)
     plain = request.call_args.args[1]
     assert "tg-emoji" not in (plain.caption if document else plain.text)
-    assert plain.reply_markup.inline_keyboard[0][0].style == "primary"
+    assert plain.reply_markup.inline_keyboard[0][0].style == "success"
     assert plain.reply_markup.inline_keyboard[0][0].icon_custom_emoji_id is None
     assert "tg-emoji" in (method.caption if document else method.text)  # No mutation of original request.
     assert not emoji.CATALOG

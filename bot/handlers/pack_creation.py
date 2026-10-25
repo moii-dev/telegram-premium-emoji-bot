@@ -76,7 +76,7 @@ async def edit_title(call, state: FSMContext):
 
 
 @router.callback_query(Flow.confirm_pack, F.data.startswith("packconfirm:"))
-async def publish(call, state: FSMContext, db, stickers, importer, batch_processor, pack_manager=None):
+async def publish(call, state: FSMContext, db, stickers, importer, batch_processor):
     from bot.handlers.main import operation
 
     data = await state.get_data()
@@ -102,10 +102,5 @@ async def publish(call, state: FSMContext, db, stickers, importer, batch_process
         records = [await db.emoji(call.from_user.id, eid) for eid in data["ids"]]
         async with operation(call.message, "Публикация набора") as status:
             name = await stickers.create(call.from_user.id, data["pack_title"], records)
-            if pack_manager and await pack_manager.default(call.from_user.id) is None:
-                created = next(
-                    p for p in await db.packs(call.from_user.id, stickers.bot.id) if p["name"] == name
-                )
-                await pack_manager.set_default(call.from_user.id, created["id"])
             await status.edit_text(ui.published(name), parse_mode="HTML", reply_markup=home())
     await state.clear()

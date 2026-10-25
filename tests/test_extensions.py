@@ -11,10 +11,10 @@ from aiogram.methods import GetStickerSet
 from PIL import Image
 
 from services.batch_processor import BatchProcessor
-from services.emoji_pack_manager import EmojiPackManager
 from services.emoji_service import EmojiService
 from services.image_processor import ImageProcessor
 from services.instant_emoji import InstantEmoji
+from services.pack_workspace import PackWorkspace
 from services.sticker_converter import StickerConverter, convert_tgs
 from services.sticker_pack_importer import StickerPackImporter
 from services.video_emoji import VideoEmoji
@@ -50,20 +50,20 @@ async def test_instant_preserves_colors_background_center_and_exif(db, tmp_path)
     assert not json.loads(result["options"])["remove_bg"]
 
 
-async def test_default_pack_owner_bot_and_repeat(db):
+async def test_explicit_pack_owner_bot_and_legacy_defaults_ignored(db):
     await db.save_pack(1, "one", "One", 10)
     await db.save_pack(2, "two", "Two", 10)
     pid = (await db.packs(1, 10))[0]["id"]
     foreign = (await db.packs(2, 10))[0]["id"]
+    await db.execute('INSERT INTO default_packs VALUES (1,10,?)', (pid,))
     stickers = SimpleNamespace(db=db, bot=SimpleNamespace(id=10), add=AsyncMock(return_value="one"))
-    manager = EmojiPackManager(stickers)
+    workspace = PackWorkspace(stickers)
     with pytest.raises(ValueError):
-        await manager.set_default(1, foreign)
-    await manager.set_default(1, pid)
-    eid = await db.add_emoji(1, "s", "r.png", {})
-    assert await manager.add_default(1, eid) == "one"
-    assert await manager.add_default(1, eid) == "one"
-    stickers.add.assert_awaited_once()
+        await workspace.begin(1, 1, 1, 'Test', foreign)
+    sid = await workspace.begin(1, 1, 1, 'New')
+    assert (await workspace.session(1, sid))['pack_id'] is None
+    assert len(await db.packs(1, 10)) == 1
+    stickers.add.assert_not_awaited()
 
 
 def tgs():

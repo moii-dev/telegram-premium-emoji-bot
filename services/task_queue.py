@@ -21,6 +21,7 @@ TRANSIENT = (TelegramNetworkError, TelegramRetryAfter, TelegramServerError, Conn
 
 class TaskType(StrEnum):
     PHOTO = "PHOTO"
+    PACK_EDIT = "PACK_EDIT"
     GIF = "GIF"
     VIDEO = "VIDEO"
     STICKER_PACK = "STICKER_PACK"
@@ -110,7 +111,7 @@ class TaskQueueManager:
         payload = {**payload, "_storage_policy": 2}
         priority = priority or (
             Priority.HIGH
-            if kind == TaskType.PHOTO
+            if kind in {TaskType.PHOTO, TaskType.PACK_EDIT}
             else Priority.LOW
             if kind == TaskType.STICKER_PACK
             else Priority.NORMAL
@@ -133,7 +134,7 @@ class TaskQueueManager:
                 raise ValueError(
                     f"У вас уже есть {self.settings.max_user_pending_tasks} задачи в очереди или обработке. Дождитесь результата."
                 )
-            if kind != TaskType.PHOTO and not self.disk_ok():
+            if kind not in {TaskType.PHOTO, TaskType.PACK_EDIT} and not self.disk_ok():
                 raise ValueError("Недостаточно места на сервере. Приём тяжёлых задач временно приостановлен.")
             cursor = await conn.execute(
                 "INSERT INTO processing_tasks(bot_id,dedup_key,user_id,chat_id,message_id,task_type,priority,created_at,payload,input_file,available_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
@@ -216,7 +217,7 @@ class TaskQueueManager:
                 return
             counts = Counter(row["task_type"] for row, _ in self.running.values())
             users = {row["user_id"] for row, _ in self.running.values()}
-            heavy = sum(row["task_type"] != TaskType.PHOTO for row, _ in self.running.values())
+            heavy = sum(row["task_type"] not in {TaskType.PHOTO, TaskType.PACK_EDIT} for row, _ in self.running.values())
             light = len(self.running) - heavy
             for row in await self.pending():
                 if time.time() - row["created_at"] > getattr(self.settings, "task_max_age_seconds", 86400):
@@ -229,7 +230,7 @@ class TaskQueueManager:
                     continue
                 if not self.disk_ok() or not self.memory_ok():
                     continue
-                if kind == TaskType.PHOTO:
+                if kind in {TaskType.PHOTO, TaskType.PACK_EDIT}:
                     if light >= self.settings.max_light_tasks:
                         continue
                     light += 1

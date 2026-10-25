@@ -169,7 +169,6 @@ async def test_dispatch_album_reaches_upload_once_before_user_isolation(db, tmp_
         settings=service.settings,
         instant=service.instant,
         video_emoji=None,
-        pack_manager=manager,
         photo_albums=service,
     )
     dp.update.outer_middleware(AdmissionMiddleware(12))

@@ -27,12 +27,15 @@ def buttons(jid):
 
 
 class QueueUI:
-    def __init__(self, bot, batch=None):
+    def __init__(self, bot, batch=None, workspace=None):
         self.bot = bot
         self.batch = batch
+        self.workspace = workspace
 
     async def __call__(self, row, state):
         context = current_task.get()
+        if self.workspace and await self.workspace.task_status(row, state):
+            return
         if row["task_type"] == TaskType.STICKER_PACK and self.batch:
             import json
 
@@ -60,6 +63,15 @@ class QueueUI:
             "CANCELLED": ("Задача отменена", "Уже опубликованные эмодзи сохранены."),
         }
         title, detail = details[state]
+        if row["task_type"] == TaskType.PACK_EDIT:
+            title = {
+                "PROCESSING": "Удаление эмодзи",
+                "PENDING": "Удаление в очереди",
+                "COMPLETED": "Удаление завершено",
+            }.get(state, title)
+            if state == "COMPLETED":
+                detail = "Подробные результаты — в сообщении выбора."
+
         await self.bot.edit_message_text(
             chat_id=row["chat_id"],
             message_id=row["message_id"],
@@ -86,6 +98,24 @@ class QueueMiddleware(BaseMiddleware):
 
     async def classify(self, event, data):
         message, call = event.message, event.callback_query
+        if message and data.get("raw_state") in {Flow.new_title.state, Flow.delete.state}:
+            return None
+        if message and message.sticker:
+            return (
+                TaskType.VIDEO
+                if message.sticker.is_video
+                else TaskType.GIF
+                if message.sticker.is_animated
+                else TaskType.PHOTO
+            )
+        if (
+            message
+            and data.get("raw_state") == Flow.add.state
+            and any(e.type == "custom_emoji" for e in (message.entities or []))
+        ):
+            return TaskType.BACKGROUND_REMOVAL
+        if call and (call.data or "").startswith("bulkdelete:"):
+            return TaskType.PACK_EDIT
         if message and (message.photo or message.document or message.video or message.animation):
             file = message.animation or message.video or message.document
             mime = (getattr(file, "mime_type", "") or "").lower()
@@ -94,7 +124,8 @@ class QueueMiddleware(BaseMiddleware):
                 return TaskType.GIF
             if message.video or mime.startswith("video/") or name.endswith((".mp4", ".mov", ".webm")):
                 return TaskType.VIDEO
-            return TaskType.BACKGROUND_REMOVAL if data.get("album_messages") else TaskType.PHOTO
+            remove_bg = bool(data.get("state") and (await data["state"].get_data()).get("remove_bg"))
+            return TaskType.BACKGROUND_REMOVAL if data.get("album_messages") or remove_bg else TaskType.PHOTO
         if call and (call.data or "").startswith(("apply:", "albumretry:")):
             # Editor variants may inherit removal from the previous image.
             return TaskType.BACKGROUND_REMOVAL
@@ -157,21 +188,32 @@ class QueueMiddleware(BaseMiddleware):
             await message.answer(ui.notice("Очередь занята", str(exc), "processing"))
             return
         if created:
+            if call and call.data.startswith("bulkdelete:"):
+                await self.manager.db.execute(
+                    "UPDATE pack_deletions SET status='queued' WHERE id=? AND user_id=? AND bot_id=? AND status='selecting'",
+                    (int(call.data.split(":")[1]), uid, self.bot.id),
+                )
             if event.message and event.message.text and data.get("raw_state") == Flow.clip.state:
                 await state.clear()
             try:
-                position = await self.manager.position(row["id"])
-                status = await message.answer(
-                    ui.notice(
-                        "Ваш эмодзи в очереди",
-                        f"Позиция: {position}\nЗадач перед вами: {max(0, position - 1)}\nБот автоматически начнёт обработку, когда освободятся ресурсы.",
-                        "processing",
-                    ),
-                    reply_markup=buttons(row["id"]),
-                )
-                await self.manager.db.execute(
-                    "UPDATE processing_tasks SET message_id=? WHERE id=?", (status.message_id, row["id"])
-                )
+                workspace = data.get("workspace")
+                sid = (payload.get("fsm") or {}).get("data", {}).get("session_id")
+                if workspace and sid and event.message:
+                    await workspace.admit(uid, sid, data.get("album_messages") or [message], row["id"])
+                    await workspace.progress(uid, sid)
+                else:
+                    position = await self.manager.position(row["id"])
+                    status = await message.answer(
+                        ui.notice(
+                            "Удаление в очереди" if kind == TaskType.PACK_EDIT else "Ваш эмодзи в очереди",
+                            f"Позиция: {position}\nЗадач перед вами: {max(0, position - 1)}\nБот автоматически начнёт обработку, когда освободятся ресурсы.",
+                            "processing",
+                        ),
+                        reply_markup=buttons(row["id"]),
+                    )
+                    await self.manager.db.execute(
+                        "UPDATE processing_tasks SET message_id=? WHERE id=?", (status.message_id, row["id"])
+                    )
             finally:
                 await self.manager.db.execute(
                     "UPDATE processing_tasks SET available_at=0 WHERE id=?", (row["id"],)

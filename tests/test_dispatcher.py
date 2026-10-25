@@ -64,7 +64,7 @@ async def test_real_dispatch_start_upload_edit_and_foreign_history(db, tmp_path)
                 ),
             ),
         )
-        assert "<b>Создать Premium Emoji</b>" in bot.session.make_request.call_args.args[1].text
+        assert "<b>Premium Emoji</b>" in bot.session.make_request.call_args.args[1].text
         assert bot.session.make_request.call_args.args[1].parse_mode == "HTML"
         await dp.feed_update(
             bot,

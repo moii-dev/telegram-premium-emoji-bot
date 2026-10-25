@@ -76,7 +76,7 @@ async def test_five_gifs_and_two_packs_share_one_heavy_slot(db, tmp_path):
 
 
 async def test_atomic_dedup_and_user_limit(db, tmp_path):
-    queue = await setup(db, tmp_path)
+    queue = await setup(db, tmp_path, max_user_pending_tasks=3)
     results = await asyncio.gather(*(queue.enqueue(1, 1, "PHOTO", {}, "same-update") for _ in range(10)))
     assert sum(created for _, created in results) == 1
     await submit(queue, 1, key="two")
@@ -280,4 +280,4 @@ async def test_admin_commands_reject_other_users_and_persist_pause(db, tmp_path)
 
 
 def test_all_required_task_types_exist():
-    assert set(TaskType) == {"PHOTO", "GIF", "VIDEO", "STICKER_PACK", "BACKGROUND_REMOVAL"}
+    assert set(TaskType) == {"PHOTO", "GIF", "VIDEO", "STICKER_PACK", "BACKGROUND_REMOVAL", "PACK_EDIT"}

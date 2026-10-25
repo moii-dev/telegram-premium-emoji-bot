@@ -60,17 +60,19 @@ class StickerService:
             )[0]
         return sticker.model_copy(update={"sticker": uploaded["file_id"]}), uploaded["file_unique_id"]
 
-    async def create(self, uid, title, records):
+    async def create(self, uid, title, records, creation_key=None):
         title = pack_title(title, self.username)
         if not 1 <= len(title) <= 64 or not 1 <= len(records) <= 50:
             raise ValueError("Название: 1–64 символа; новый набор: 1–50 эмодзи.")
         fingerprint = json.dumps([self.bot.id, uid, title, [r["result"] for r in records]]).encode()
-        name = technical_name(self.username, fingerprint)
+        name = technical_name(self.username, f"{self.bot.id}:{uid}:{creation_key}" if creation_key else fingerprint)
         await self.reconcile(uid)
         known = await self.db.rows(
-            "SELECT name FROM packs WHERE user_id=? AND bot_id=? AND name=?", (uid, self.bot.id, name)
+            "SELECT id,name FROM packs WHERE user_id=? AND bot_id=? AND name=?", (uid, self.bot.id, name)
         )
         if known:
+            if creation_key:
+                await self.add(uid, known[0]["id"], records)
             await self.record_publications(uid, name, records)
             return known[0]["name"]
         pending = await self.db.rows(

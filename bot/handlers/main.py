@@ -109,10 +109,10 @@ async def menu(call: CallbackQuery, state: FSMContext, db, bot, stickers):
     await state.clear()
     action = call.data
     if action == "home":
-        await call.message.answer(ui.home(), parse_mode="HTML", reply_markup=home())
+        await call.message.edit_text(ui.home(), parse_mode="HTML", reply_markup=home())
     elif action in {"new", "newpack"}:
         await state.set_state(Flow.photo)
-        await call.message.answer(
+        await call.message.edit_text(
             ui.notice(
                 "Загрузи фотографию",
                 "Отправь фото, файл PNG / WEBP / JPEG или альбом до 10 фото. Исходный фон сохраняется.",
@@ -122,17 +122,16 @@ async def menu(call: CallbackQuery, state: FSMContext, db, bot, stickers):
             reply_markup=cancel(),
         )
     elif action == "help":
-        await call.message.answer(ui.help_text(), parse_mode="HTML", reply_markup=home())
+        await call.message.edit_text(ui.help_text(), parse_mode="HTML", reply_markup=home())
     elif action == "settings":
         opts = Options(**await db.options(call.from_user.id))
-        await call.message.answer(
+        await call.message.edit_text(
             ui.settings(opts),
             parse_mode="HTML",
             reply_markup=keyboard(
                 [
                     [("Авто — рекомендация", "preset:auto"), ("Оставить оригинал", "preset:keep")],
                     [("Обводка", "preset:outline"), ("Мем", "preset:meme")],
-                    [("Набор по умолчанию", "defaultpacks")],
                     [("Меню", "home")],
                 ]
             ),
@@ -140,15 +139,15 @@ async def menu(call: CallbackQuery, state: FSMContext, db, bot, stickers):
     else:
         await stickers.reconcile(call.from_user.id)
         packs = await db.packs(call.from_user.id, bot.id)
-        await call.message.answer(
+        await call.message.edit_text(
             ui.notice(
-                "Мои наборы", "Выбери набор." if packs else "Наборов пока нет. Начни с фотографии.", "packs"
+                "Мои наборы", "Выбери набор." if packs else "У вас пока нет наборов эмодзи.\n\nСоздайте первый набор, чтобы\nдобавлять собственные Premium Emoji.", "packs"
             ),
             parse_mode="HTML",
             reply_markup=keyboard(
                 [[(p["title"], f"pack:{p['id']}:0")] for p in packs]
                 + [
-                    [("Создать набор", "newpack", "primary"), ("История", "history:0")],
+                    [("Создать набор", "newpack", "success")],
                     [("Главное меню", "home")],
                 ]
             ),
@@ -323,14 +322,12 @@ async def new_pack(call: CallbackQuery, state: FSMContext, db):
 
 
 @router.callback_query(F.data.startswith("add:"))
-async def add(call: CallbackQuery, db, stickers, pack_manager=None):
+async def add(call: CallbackQuery, db, stickers):
     await call.answer("Добавляю…")
     _, pid, eid, kind = call.data.split(":")
     records = await selected(db, call.from_user.id, int(eid), kind)
     async with operation(call.message, "Добавление в набор") as status:
         name = await stickers.add(call.from_user.id, int(pid), records)
-        if pack_manager and await pack_manager.default(call.from_user.id) is None:
-            await pack_manager.set_default(call.from_user.id, int(pid))
         await status.edit_text(ui.published(name, added=True), parse_mode="HTML", reply_markup=home())
 
 
@@ -352,7 +349,6 @@ async def pack_view(call: CallbackQuery, stickers):
     rows.extend(
         [
             [("Переименовать", f"rename:{pid}")],
-            [("Использовать по умолчанию", f"setpack:{pid}")],
             [("Мои наборы", "packs")],
         ]
     )

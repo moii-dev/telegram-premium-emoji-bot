@@ -26,14 +26,24 @@ class StickerPackImporter:
             raise ValueError("Нужен непустой обычный стикерпак.")
         return pack
 
-    async def enqueue(self, uid, source, chat_id, message_id, permission=False, split=False, title=None):
+    async def enqueue(
+        self, uid, source, chat_id, message_id, permission=False, split=False, title=None, target_session=None
+    ):
         async with self.lock:
-            return await self._enqueue(uid, source, chat_id, message_id, permission, split, title)
+            return await self._enqueue(
+                uid, source, chat_id, message_id, permission, split, title, target_session
+            )
 
-    async def _enqueue(self, uid, source, chat_id, message_id, permission, split, title):
+    async def _enqueue(self, uid, source, chat_id, message_id, permission, split, title, target_session=None):
         if not permission:
             raise ValueError("Подтвердите разрешение на преобразование и повторную публикацию.")
         source_key = source.lower()
+        session = None
+        if target_session is not None:
+            session = await self.batch.workspace.session(uid, target_session)
+            if session["cancelled"]:
+                raise ValueError("Добавление отменено.")
+            source_key += f":session:{target_session}"
         if title is not None:
             source_key += ":" + hashlib.sha256(title.encode()).hexdigest()[:16]
         existing = await self.db.rows(
@@ -54,6 +64,15 @@ class StickerPackImporter:
         pack = await self.inspect("https://t.me/addstickers/" + source)
         if len(pack.stickers) > 200 and not split:
             raise ValueError("Подтвердите разделение на наборы по 200 эмодзи.")
+        if session:
+            count = 0
+            if session["pack_id"]:
+                _, live = await self.batch.workspace.stickers.get(uid, session["pack_id"])
+                count = len(live.stickers)
+            if count + len(pack.stickers) > 200:
+                raise ValueError(
+                    f"Недостаточно места: в наборе {count}, стикеров {len(pack.stickers)}, лимит 200."
+                )
         # Metadata only: binary media is downloaded one sticker at a time by workers.
         payload = {
             "title": title if title is not None else DEFAULT_TITLE,
@@ -68,6 +87,8 @@ class StickerPackImporter:
                 for s in pack.stickers
             ],
         }
+        if session:
+            payload["target_session"] = target_session
         pack_title(
             payload["title"],
             self.batch.username,

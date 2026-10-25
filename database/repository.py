@@ -76,6 +76,19 @@ class Database:
                 user_id INTEGER NOT NULL, bot_id INTEGER NOT NULL, digest TEXT NOT NULL,
                 file_id TEXT NOT NULL, file_unique_id TEXT NOT NULL,
                 PRIMARY KEY(user_id, bot_id, digest));
+            CREATE TABLE IF NOT EXISTS pack_sessions (
+                id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, bot_id INTEGER NOT NULL,
+                pack_id INTEGER, title TEXT NOT NULL, chat_id INTEGER NOT NULL,
+                message_id INTEGER NOT NULL, cancelled INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS pack_inputs (
+                session_id INTEGER NOT NULL, input_key TEXT NOT NULL, task_id INTEGER,
+                emoji_id INTEGER, status TEXT NOT NULL DEFAULT 'pending', error TEXT,
+                PRIMARY KEY(session_id,input_key));
+            CREATE INDEX IF NOT EXISTS pack_input_tasks ON pack_inputs(task_id);
+            CREATE TABLE IF NOT EXISTS pack_deletions (
+                id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, bot_id INTEGER NOT NULL,
+                pack_id INTEGER NOT NULL, selected TEXT NOT NULL DEFAULT '[]',
+                status TEXT NOT NULL DEFAULT 'selecting', result TEXT NOT NULL DEFAULT '{}');
         """)
         await self.conn.execute("CREATE TABLE IF NOT EXISTS migrations (name TEXT PRIMARY KEY)")
         cursor = await self.conn.execute("INSERT OR IGNORE INTO migrations VALUES ('preserve_background_v2')")

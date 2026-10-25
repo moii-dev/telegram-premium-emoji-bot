@@ -17,6 +17,7 @@ from bot import emoji, keyboards
 from bot.handlers.extensions import router as extensions_router
 from bot.handlers.main import router
 from bot.handlers.pack_creation import router as pack_creation_router
+from bot.handlers.workspace import router as workspace_router
 from bot.middleware import AdmissionMiddleware, AlbumMiddleware, FloodRetry, VisualFallback
 from bot.queue import MutationFence, QueueFSM, QueueMiddleware, QueueUI
 from bot.queue import router as queue_router
@@ -25,10 +26,10 @@ from config.settings import Settings
 from database.repository import Database
 from services.background_remover import BackgroundRemover
 from services.batch_processor import BatchProcessor
-from services.emoji_pack_manager import EmojiPackManager
 from services.emoji_service import EmojiService
 from services.image_processor import ImageProcessor
 from services.instant_emoji import InstantEmoji
+from services.pack_workspace import PackWorkspace
 from services.photo_album import PhotoAlbum
 from services.sticker_converter import StickerConverter
 from services.sticker_pack_importer import StickerPackImporter
@@ -62,7 +63,9 @@ async def main():
         stickers = StickerService(bot, db, me.username)
         video = VideoEmoji(settings)
         batch = BatchProcessor(bot, db, StickerConverter(processor, video), settings, me.username)
-        queue = TaskQueueManager(db, settings, bot.id, QueueUI(bot, batch))
+        workspace = PackWorkspace(stickers)
+        batch.workspace = workspace
+        queue = TaskQueueManager(db, settings, bot.id, QueueUI(bot, batch, workspace))
         await queue.initialize()
         await batch.start(queue)
         dp = Dispatcher(
@@ -76,7 +79,7 @@ async def main():
             instant=InstantEmoji(emojis),
             photo_albums=PhotoAlbum(bot, db, InstantEmoji(emojis), settings),
             video_emoji=video,
-            pack_manager=EmojiPackManager(stickers),
+            workspace=workspace,
             batch_processor=batch,
             importer=StickerPackImporter(bot, db, batch),
             task_queue=queue,
@@ -87,6 +90,7 @@ async def main():
         dp.update.outer_middleware(QueueFSM(dp.fsm))
         dp.update.outer_middleware(QueueMiddleware(queue, dp, bot))
         dp.include_router(queue_router)
+        dp.include_router(workspace_router)
         dp.include_router(pack_creation_router)
         dp.include_router(extensions_router)
         dp.include_router(router)

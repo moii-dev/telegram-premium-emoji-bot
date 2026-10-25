@@ -7,6 +7,30 @@ def button(text, data, style=None, icon=None):
     # aiogram 3.x preserves extra_data in serialization on older releases too.
     from bot.emoji import icon as emoji_icon
 
+    if icon is None:
+        action = (data or "").split(":")[0]
+        icon = {
+            "newpack": "create",
+            "beginadd": "create",
+            "sources": "create",
+            "packs": "packs",
+            "pack": "packs",
+            "help": "help",
+            "selectdelete": "error",
+            "bulkdelete": "error",
+            "clearpack": "error",
+            "destroyask": "error",
+            "destroypack": "error",
+            "stopadd": "error",
+            "canceldelete": "error",
+            "resetdelete": "settings",
+            "togglebg": "photo",
+            "importinto": "packs",
+        }.get(action)
+        if action == "source":
+            icon = {"photo": "photo", "video": "video", "sticker": "sticker", "pack": "sticker_pack"}.get(
+                data.rsplit(":", 1)[-1]
+            )
     fields = {}
     if style and COLORED_BUTTONS:
         fields["style"] = style
@@ -27,11 +51,9 @@ def keyboard(rows):
 def home():
     return keyboard(
         [
-            [button("Создать эмодзи", "new", "primary", "create")],
-            [button("Анимированный эмодзи", "animated", icon="create")],
-            [button("Конвертировать стикерпак", "import", icon="packs")],
-            [button("Мои наборы", "packs", icon="packs")],
-            [button("Настройки", "settings", icon="settings"), button("Помощь", "help", icon="help")],
+            [button("Создать набор", "newpack", "success", "create")],
+            [button("Мои наборы", "packs", "primary", "packs")],
+            [button("Помощь", "help", icon="help")],
         ]
     )
 

@@ -12,9 +12,13 @@ from aiogram.exceptions import TelegramAPIError
 
 DEFAULT_CATALOG = {
     "create": ("5444939047132755535", "⭐️"),
-    "photo": ("5447588260270341594", "🖼"),
+    "photo": ("5447471097857473538", "🖼"),  # Visually verified photos, not the pause-shaped icon.
+    "video": ("5445344161333015312", "📹"),
+    "sticker": ("5444965220663458467", "📄"),
+    "sticker_pack": ("5447257461889202335", "🗄"),
+    "back": ("5447389832781264371", "⬅️"),
     "settings": ("5444869180899752137", "⚙️"),
-    "packs": ("5447389837076231920", "📁"),
+    "packs": ("5447408120752013199", "📁"),  # Visually verified outline folder in UI_Icons.
     "help": ("5247236071795754971", "ℹ️"),
     "processing": ("5445350406215465190", "⏰"),
     "success": ("5444987348334965906", "✅"),
@@ -23,6 +27,10 @@ DEFAULT_CATALOG = {
 SYMBOLS = {
     "create": ("✨", "⭐", "🌟"),
     "photo": ("🖼", "📷", "📸"),
+    "video": ("📹", "🎥", "🎞"),
+    "sticker": ("📄", "📝"),
+    "sticker_pack": ("🗄", "🗃", "📦"),
+    "back": ("⬅", "◀", "↩"),
     "settings": ("⚙", "🎛"),
     "packs": ("📁", "🗂", "📦"),
     "help": ("ℹ", "❓", "💡"),

@@ -67,7 +67,7 @@ class EmojiService:
 
             remote = await self.bot.upload_sticker_file(
                 user_id=uid, sticker=FSInputFile(result),
-                sticker_format="video" if result.suffix == ".webm" else "static",
+                sticker_format={".webm": "video", ".tgs": "animated"}.get(result.suffix, "static"),
             )
         media = (self.bot.id, remote.file_id, remote.file_unique_id) if remote else None
         return await self.db.add_emoji(uid, source, str(result), options, batch, media=media)

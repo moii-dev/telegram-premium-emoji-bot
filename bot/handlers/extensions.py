@@ -55,35 +55,14 @@ def result_buttons(eid, video=False):
     )
 
 
-@router.callback_query(F.data.in_({"animated", "import", "defaultpacks"}))
+@router.callback_query(F.data.in_({"animated", "import"}))
 async def menu(call: CallbackQuery, state: FSMContext, db, bot):
     await call.answer()
     await state.clear()
-    if call.data == "defaultpacks":
-        packs = await db.packs(call.from_user.id, bot.id)
-        await call.message.edit_text(
-            ui.notice("Набор по умолчанию", "Новые эмодзи автоматически добавляются в выбранный набор."),
-            reply_markup=keyboard(
-                [[(p["title"], f"setpack:{p['id']}")] for p in packs] + [[("Меню", "home")]]
-            ),
-        )
-    else:
-        await call.message.edit_text(
-            ui.notice(
-                "Анимированный эмодзи" if call.data == "animated" else "Конвертировать стикерпак",
-                "Отправьте GIF, MP4, MOV или WEBM. Для длинного видео можно выбрать фрагмент."
-                if call.data == "animated"
-                else "Отправьте ссылку https://t.me/addstickers/имя_набора.",
-                "create",
-            ),
-            reply_markup=cancel(),
-        )
-
-
-@router.callback_query(F.data.startswith("setpack:"))
-async def set_pack(call: CallbackQuery, pack_manager):
-    await pack_manager.set_default(call.from_user.id, int(call.data.split(":")[1]))
-    await call.answer("Набор по умолчанию сохранён")
+    await call.message.edit_text(
+        ui.notice("Выберите набор", "Откройте набор и нажмите «Добавить», затем выберите источник."),
+        reply_markup=keyboard([[("Мои наборы", "packs")], [("Создать набор", "newpack", "success")]]),
+    )
 
 
 @router.message(F.text.regexp(r"^(?:https?://)?(?:t\.me|telegram\.me)/addstickers/"))
@@ -188,7 +167,6 @@ async def upload(
     bot,
     instant,
     video_emoji,
-    pack_manager,
     photo_albums=None,
     album_messages=None,
 ):
@@ -251,23 +229,7 @@ async def upload(
     else:
         eid = await instant.create(uid, raw, message.media_group_id, source_file_id=file.file_id)
     record = await db.emoji(uid, eid)
-    try:
-        name = await pack_manager.add_default(uid, eid)
-    except ValueError:
-        await status.edit_text(
-            ui.notice(
-                "Эмодзи готов!",
-                "Не удалось добавить в набор по умолчанию. Выберите другой набор или создайте новый.",
-            ),
-            reply_markup=result_buttons(eid, animated),
-        )
-        await message.answer_document(FSInputFile(record["result"]))
-        return
-    detail = (
-        "Telegram подтвердил добавление.\nhttps://t.me/addemoji/" + name
-        if name
-        else "Готово к публикации. Выберите существующий или создайте личный набор."
-    )
+    detail = "Готово к публикации. Выберите существующий или создайте личный набор."
     await status.edit_text(
         ui.notice("Анимированный эмодзи готов!" if animated else "Эмодзи готов!", detail),
         reply_markup=result_buttons(eid, animated),

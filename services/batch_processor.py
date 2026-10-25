@@ -162,8 +162,26 @@ class BatchProcessor:
         return technical_name(self.username, digest=digest, prefix="import")
 
     async def publish(self, job, item, part, payload):
+        if payload.get("target_session"):
+            async with self.workspace.locks[job["user_id"]]:
+                return await self._publish(job, item, part, payload)
+        return await self._publish(job, item, part, payload)
+
+    async def _publish(self, job, item, part, payload):
         name = self.pack_name(job, part)
         title = pack_title(payload["title"], self.username, part + 1 if len(payload["items"]) > 200 else None)
+        session = None
+        if payload.get("target_session"):
+            session = await self.workspace.session(job["user_id"], payload["target_session"])
+            if session["cancelled"]:
+                raise ValueError("Добавление отменено.")
+            if session["pack_id"] is None:
+                name = technical_name(
+                    self.username, f"{self.bot.id}:{job['user_id']}:session:{session['id']}"
+                )
+            if session["pack_id"]:
+                pack = await self.db.pack(job["user_id"], session["pack_id"], self.bot.id)
+                name, title = pack["name"], pack["title"]
         sticker = InputSticker(sticker=item["upload"], format=item["kind"], emoji_list=[item["emoji"]])
 
         async def confirmed_request(operation):
@@ -185,6 +203,8 @@ class BatchProcessor:
             except TelegramBadRequest as exc:
                 if "STICKERSET_INVALID" not in str(exc).upper():
                     raise
+                if session and session["pack_id"]:
+                    raise ValueError("Выбранный набор недоступен. Откройте «Мои наборы».")
                 if item.get("mutation_pending"):
                     raise ValueError("Предыдущая публикация не подтверждена. Проверьте набор перед повтором.")
                 if not await self.active(job["id"]):
@@ -230,6 +250,11 @@ class BatchProcessor:
         if published:
             item.pop("mutation_pending", None)
             await self.db.save_pack(job["user_id"], name, title, self.bot.id)
+            if session and not session["pack_id"]:
+                pack = next(p for p in await self.db.packs(job["user_id"], self.bot.id) if p["name"] == name)
+                await self.db.execute(
+                    "UPDATE pack_sessions SET pack_id=? WHERE id=?", (pack["id"], session["id"])
+                )
             return True
         return False
 
@@ -263,13 +288,23 @@ class BatchProcessor:
                 "cancelled": "отменено",
                 "failed": "нужен повтор",
             }.get(state, state)
+            target = None
+            if payload.get("target_session"):
+                session = await self.workspace.session(job["user_id"], payload["target_session"])
+                if session["pack_id"]:
+                    target = await self.db.pack(job["user_id"], session["pack_id"], self.bot.id)
             detail += "\n" + "\n".join(
-                f"https://t.me/addemoji/{self.pack_name(job, part)}"
+                f"https://t.me/addemoji/{target['name'] if target else self.pack_name(job, part)}"
                 for part in sorted(
                     {idx // 200 for idx, i in enumerate(payload["items"]) if i["status"] == "done"}
                 )
             )
             errors = [f"#{n + 1}: {i['error']}" for n, i in enumerate(payload["items"]) if i.get("error")]
+            target = None
+            if payload.get("target_session"):
+                session = await self.workspace.session(job["user_id"], payload["target_session"])
+                if session["pack_id"]:
+                    target = await self.db.pack(job["user_id"], session["pack_id"], self.bot.id)
             detail += "\n" + "\n".join(errors[:5])
             if job.get("queue_error"):
                 detail += "\n" + job["queue_error"]
