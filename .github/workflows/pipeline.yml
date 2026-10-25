@@ -37,7 +37,9 @@ jobs:
         with:
           python-version: '3.12'
           cache: pip
-      - run: pip install -r requirements-dev.txt pip-audit==2.10.0
+      - run: pip install -r requirements.lock -r requirements-dev.txt pip-audit==2.10.0
+      - name: Check runtime constraints match the lockfile
+        run: pip install --dry-run -r requirements.txt -c requirements.lock
       - run: ruff check .
       - name: Install native media test dependencies
         run: |
