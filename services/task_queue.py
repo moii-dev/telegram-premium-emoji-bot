@@ -11,7 +11,12 @@ from enum import StrEnum
 from pathlib import Path
 
 import psutil
-from aiogram.exceptions import TelegramNetworkError, TelegramRetryAfter, TelegramServerError
+from aiogram.exceptions import (
+    TelegramBadRequest,
+    TelegramNetworkError,
+    TelegramRetryAfter,
+    TelegramServerError,
+)
 
 from services.task_context import current_task
 
@@ -335,6 +340,8 @@ class TaskQueueManager:
                 reason = (
                     "Превышено время обработки. Попробуйте файл меньшего размера."
                     if isinstance(exc, TimeoutError)
+                    else f"Telegram отклонил {exc.method.__api_method__}: {exc.message}"
+                    if isinstance(exc, TelegramBadRequest)
                     else str(exc)
                     if isinstance(exc, ValueError)
                     else type(exc).__name__

@@ -112,6 +112,38 @@ class Mosaic:
         # All mosaic mutations are reconciled by deterministic set name and remote unique IDs.
         await self.db.execute("UPDATE processing_tasks SET mutation_uncertain=0 WHERE id=?", (task_id,))
 
+    async def save_uploads(self, rid, uploads):
+        await self.db.execute("UPDATE mosaic_renders SET uploads=? WHERE id=?", (json.dumps(uploads), rid))
+
+    async def resolve_tile(self, rid, uploads, upload, live):
+        """Telegram re-encodes custom emoji and changes the upload's file_unique_id.
+
+        Reconcile the single new sticker against the durable pre-mutation snapshot,
+        including when the API succeeded but its response or our checkpoint was lost.
+        """
+        by_unique = {s.file_unique_id: s for s in live.stickers}
+        remote = upload.get("remote_unique")
+        if not remote:
+            remote = next((u["remote_unique"] for u in uploads.values()
+                           if u["unique"] == upload["unique"] and u.get("remote_unique")), None)
+        if remote:
+            if remote not in by_unique:
+                raise ValueError("Состав мозаики изменён вручную. Создайте новую мозаику.")
+        elif upload["unique"] in by_unique:
+            remote = upload["unique"]  # Compatible Bot API servers may retain the ID.
+        elif "pending_before" in upload:
+            added = [s for s in live.stickers if s.file_unique_id not in upload["pending_before"]]
+            if len(added) > 1:
+                raise ValueError("Во время создания состав набора изменился. Создайте новую мозаику.")
+            if added:
+                remote = added[0].file_unique_id
+        if remote:
+            upload["remote_unique"] = remote
+            upload.pop("pending_before", None)
+            await self.save_uploads(rid, uploads)
+            return by_unique[remote]
+        return None
+
     async def process(self, task, job):
         render = await self.get(task["user_id"], job["render_id"])
         rid = render["id"]
@@ -161,22 +193,33 @@ class Mosaic:
         except TelegramBadRequest as exc:
             if "STICKERSET_INVALID" not in exc.message.upper():
                 raise
+            uploads['0']["pending_before"] = []
+            await self.save_uploads(rid, uploads)
             initial = InputSticker(sticker=uploads['0']['file_id'], format="static", emoji_list=["🟦"])
             await self.bot.create_new_sticker_set(user_id=uid, name=name,
                 title=pack_title(payload["title"], self.username), stickers=[initial], sticker_type="custom_emoji")
             live = await self.bot.get_sticker_set(name=name)
+        if live.sticker_type != "custom_emoji":
+            raise ValueError("Набор с этим именем не является набором Premium Emoji.")
+        # Repair partial packs made by the first release, which stopped on tile zero
+        # after comparing the upload ID with the re-encoded custom emoji ID.
+        if (len(live.stickers) == 1 and not any(u.get("remote_unique") or "pending_before" in u
+                                              for u in uploads.values())):
+            uploads['0']["pending_before"] = []
+            await self.save_uploads(rid, uploads)
         await self.db.save_pack(uid, name, pack_title(payload["title"], self.username), self.bot.id)
         await self.checkpoint(task["id"])
-        by_unique = {s.file_unique_id: s for s in live.stickers}
         cells = []
         for i in range(count):
             upload = uploads[str(i)]
-            if upload["unique"] not in by_unique:
+            sticker = await self.resolve_tile(rid, uploads, upload, live)
+            if not sticker:
+                upload["pending_before"] = [s.file_unique_id for s in live.stickers]
+                await self.save_uploads(rid, uploads)
                 await self.bot.add_sticker_to_set(user_id=uid, name=name,
                     sticker=InputSticker(sticker=upload["file_id"], format="static", emoji_list=["🟦"]))
                 live = await self.bot.get_sticker_set(name=name)
-                by_unique = {s.file_unique_id: s for s in live.stickers}
-            sticker = by_unique.get(upload["unique"])
+                sticker = await self.resolve_tile(rid, uploads, upload, live)
             if not sticker or not sticker.custom_emoji_id:
                 raise ValueError("Telegram не вернул фрагмент. Нажмите «Продолжить».")
             cells.append({"id": sticker.custom_emoji_id, "emoji": sticker.emoji or "🟦"})
@@ -190,8 +233,13 @@ class Mosaic:
         if task["message_id"] and (done == 1 or done == total or done % 10 == 0):
             from bot.queue import buttons
 
-            await self.bot.edit_message_text(chat_id=task["chat_id"], message_id=task["message_id"],
-                text=f"Создаю мозаику: {done * 100 // total}%", reply_markup=buttons(task["id"]))
+            try:
+                await self.bot.edit_message_text(chat_id=task["chat_id"], message_id=task["message_id"],
+                    text=f"Создаю мозаику: {done * 100 // total}%", reply_markup=buttons(task["id"]))
+            except TelegramBadRequest as exc:
+                if not any(reason in exc.message.lower() for reason in
+                           ("message is not modified", "message to edit not found")):
+                    raise
 
     async def deliver(self, task, render):
         payload = json.loads(render["payload"])

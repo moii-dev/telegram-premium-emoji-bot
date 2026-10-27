@@ -105,7 +105,7 @@ async def setup(db, tmp_path, monkeypatch):
 
     bot.download = AsyncMock(side_effect=download)
     monkeypatch.setattr("services.mosaic.run_cpu", cpu)
-    live = SimpleNamespace(stickers=[])
+    live = SimpleNamespace(stickers=[], sticker_type="custom_emoji")
 
     async def get_set(**kwargs):
         if not live.stickers:
@@ -118,7 +118,7 @@ async def setup(db, tmp_path, monkeypatch):
 
     async def add(sticker, **kwargs):
         if not any(s.file_id == sticker.sticker for s in live.stickers):
-            live.stickers.append(SimpleNamespace(file_id=sticker.sticker, file_unique_id=sticker.sticker,
+            live.stickers.append(SimpleNamespace(file_id=sticker.sticker, file_unique_id="custom-" + sticker.sticker,
                 custom_emoji_id=str(len(live.stickers) + 1), emoji="🟦"))
         return True
 
@@ -162,6 +162,8 @@ async def test_preview_publish_duplicates_resume_and_foreign_access(db, tmp_path
     render = await mosaic.get(1, rid)
     assert len(json.loads(render["cells"])) == 100
     assert len({c["id"] for c in json.loads(render["cells"])}) == 1
+    uploaded = json.loads(render["uploads"])
+    assert uploaded["0"]["remote_unique"] != uploaded["0"]["unique"]
     bot.create_new_sticker_set.assert_called_once()
     assert len(bot.create_new_sticker_set.call_args.kwargs["stickers"]) <= 50
     bot.add_sticker_to_set.assert_not_called()
@@ -352,3 +354,43 @@ async def test_real_dispatch_mosaic_flow(db, tmp_path, monkeypatch):
         await dp.storage.close()
         await dp.fsm.events_isolation.close()
         await bot.session.close()
+
+
+@pytest.mark.parametrize("reason", ["Bad Request: message is not modified", "Bad Request: message to edit not found"])
+async def test_progress_display_rejection_does_not_abort_publication(db, tmp_path, monkeypatch, reason):
+    from aiogram.methods import EditMessageText
+
+    mosaic, queue, bot, rid = await setup(db, tmp_path, monkeypatch)
+    await db.execute("UPDATE mosaic_renders SET preview_ready=1 WHERE id=?", (rid,))
+    bot.edit_message_text.side_effect = TelegramBadRequest(
+        method=EditMessageText(text="progress", chat_id=1, message_id=20), message=reason)
+    await mosaic.enqueue(1, 1, rid, publish=True)
+    assert (await run(queue))["status"] == "COMPLETED"
+    assert (await mosaic.get(1, rid))["composition_message"]
+
+
+async def test_upgrade_partial_pack_created_by_first_release(db, tmp_path, monkeypatch):
+    mosaic, queue, bot, rid = await setup(db, tmp_path, monkeypatch)
+    await db.execute("UPDATE mosaic_renders SET preview_ready=1 WHERE id=?", (rid,))
+    await mosaic.enqueue(1, 1, rid, publish=True)
+    assert (await run(queue))["status"] == "COMPLETED"
+    render = await mosaic.get(1, rid)
+    uploads = json.loads(render["uploads"])
+    for u in uploads.values():
+        u.pop("remote_unique", None)
+    await db.execute("UPDATE mosaic_renders SET cells=NULL,uploads=? WHERE id=?", (json.dumps(uploads), rid))
+    await mosaic.enqueue(1, 1, rid, publish=True, resume=True)
+    assert (await run(queue))["status"] == "COMPLETED"
+    bot.create_new_sticker_set.assert_called_once()
+    bot.add_sticker_to_set.assert_not_called()
+
+
+async def test_bad_request_includes_safe_api_reason(db, tmp_path, monkeypatch):
+    mosaic, queue, bot, rid = await setup(db, tmp_path, monkeypatch)
+    await db.execute("UPDATE mosaic_renders SET preview_ready=1 WHERE id=?", (rid,))
+    bot.get_sticker_set.side_effect = TelegramBadRequest(
+        method=GetStickerSet(name="safe"), message="Bad Request: diagnostic reason")
+    await mosaic.enqueue(1, 1, rid, publish=True)
+    row = await run(queue)
+    assert row["status"] == "FAILED"
+    assert "getStickerSet: Bad Request: diagnostic reason" in row["error_message"]
