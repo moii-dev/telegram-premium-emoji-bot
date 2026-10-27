@@ -11,10 +11,10 @@ if __package__ in (None, ""):
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.fsm.storage.memory import SimpleEventIsolation
-from aiogram.types import BotCommand
 
 from bot import emoji, keyboards
 from bot.chat_ui import ChatUI
+from bot.commands import register_commands
 from bot.handlers.extensions import router as extensions_router
 from bot.handlers.main import router
 from bot.handlers.mosaic import router as mosaic_router
@@ -113,13 +113,7 @@ async def main():
         dp.include_router(pack_creation_router)
         dp.include_router(extensions_router)
         dp.include_router(router)
-        await bot.set_my_commands(
-            [
-                BotCommand(command="start", description="Р“Р»Р°РІРЅРѕРµ РјРµРЅСЋ"),
-                BotCommand(command="cancel", description="РћС‚РјРµРЅРёС‚СЊ РґРµР№СЃС‚РІРёРµ"),
-                BotCommand(command="help", description="РџРѕРјРѕС‰СЊ"),
-            ]
-        )
+        await register_commands(bot)
         task = asyncio.create_task(emojis.maintenance())
         await queue.start()
         health_task = asyncio.create_task(heartbeat(db, bot, queue, health_path))
