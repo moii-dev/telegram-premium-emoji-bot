@@ -31,6 +31,8 @@ class Settings(BaseSettings):
     pack_edit_concurrency: int = Field(1, ge=1)
     pack_edit_timeout: float = Field(7200, gt=0)
     photo_concurrency: int = Field(2, ge=1)
+    mosaic_concurrency: int = Field(1, ge=1, le=2)
+    mosaic_timeout: float = Field(1800, gt=0)
     gif_concurrency: int = Field(1, ge=1)
     video_concurrency: int = Field(1, ge=1)
     sticker_pack_concurrency: int = Field(1, ge=1)

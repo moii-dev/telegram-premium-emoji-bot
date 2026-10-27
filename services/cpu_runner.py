@@ -17,7 +17,7 @@ async def run_cpu(raw, settings, operation="image", options=None):
             "operation": operation,
             "model": settings.rembg_model,
             "max_pixels": settings.max_image_pixels,
-            "options": options.dict() if options else {},
+            "options": options if isinstance(options, dict) else options.dict() if options else {},
         }
         (directory / "config.json").write_text(json.dumps(config))
         env = dict(os.environ, OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1", MKL_NUM_THREADS="1")

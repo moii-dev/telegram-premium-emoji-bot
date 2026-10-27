@@ -28,13 +28,16 @@ def buttons(jid):
 
 
 class QueueUI:
-    def __init__(self, bot, batch=None, workspace=None):
+    def __init__(self, bot, batch=None, workspace=None, mosaic=None):
         self.bot = bot
         self.batch = batch
         self.workspace = workspace
+        self.mosaic = mosaic
 
     async def __call__(self, row, state):
         context = current_task.get()
+        if self.mosaic and await self.mosaic.status(row, state):
+            return
         if self.workspace and await self.workspace.task_status(row, state):
             return
         if row["task_type"] == TaskType.STICKER_PACK and self.batch:
@@ -95,7 +98,7 @@ class QueueMiddleware(BaseMiddleware):
     def __init__(self, manager, dispatcher, bot):
         self.manager, self.dp, self.bot = manager, dispatcher, bot
         for kind in TaskType:
-            if kind != TaskType.STICKER_PACK:
+            if kind not in {TaskType.STICKER_PACK, TaskType.MOSAIC}:
                 manager.handlers[kind] = self.replay
 
     async def replay(self, row, payload):
@@ -109,6 +112,8 @@ class QueueMiddleware(BaseMiddleware):
 
     async def classify(self, event, data):
         message, call = event.message, event.callback_query
+        if message and data.get("raw_state") in {Flow.mosaic_photo.state, Flow.mosaic_grid.state}:
+            return None
         if message and data.get("raw_state") in {Flow.new_title.state, Flow.delete.state}:
             return None
         if message and message.sticker:

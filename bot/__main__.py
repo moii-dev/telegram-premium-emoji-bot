@@ -17,6 +17,7 @@ from bot import emoji, keyboards
 from bot.chat_ui import ChatUI
 from bot.handlers.extensions import router as extensions_router
 from bot.handlers.main import router
+from bot.handlers.mosaic import router as mosaic_router
 from bot.handlers.pack_creation import router as pack_creation_router
 from bot.handlers.workspace import router as workspace_router
 from bot.middleware import AdmissionMiddleware, AlbumMiddleware, FloodRetry, VisualFallback
@@ -30,6 +31,7 @@ from services.batch_processor import BatchProcessor
 from services.emoji_service import EmojiService
 from services.image_processor import ImageProcessor
 from services.instant_emoji import InstantEmoji
+from services.mosaic import Mosaic
 from services.pack_workspace import PackWorkspace
 from services.photo_album import PhotoAlbum
 from services.runtime_health import heartbeat
@@ -78,6 +80,9 @@ async def main():
         batch.workspace = workspace
         queue = TaskQueueManager(db, settings, bot.id, QueueUI(bot, batch, workspace))
         await queue.initialize()
+        mosaic = Mosaic(bot, db, settings, me.username, queue)
+        await mosaic.initialize()
+        queue.notify.mosaic = mosaic
         await batch.start(queue)
         dp = Dispatcher(
             storage=SQLiteStorage(db),
@@ -95,6 +100,7 @@ async def main():
             importer=StickerPackImporter(bot, db, batch),
             task_queue=queue,
             chat_ui=ChatUI(db, bot),
+            mosaic=mosaic,
         )
         # Register outside built-in FSM middleware to bound tasks waiting on per-user locks.
         dp.update.outer_middleware(AdmissionMiddleware(settings.max_pending_jobs))
@@ -102,6 +108,7 @@ async def main():
         dp.update.outer_middleware(QueueFSM(dp.fsm))
         dp.update.outer_middleware(QueueMiddleware(queue, dp, bot))
         dp.include_router(queue_router)
+        dp.include_router(mosaic_router)
         dp.include_router(workspace_router)
         dp.include_router(pack_creation_router)
         dp.include_router(extensions_router)

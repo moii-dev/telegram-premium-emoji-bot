@@ -280,4 +280,4 @@ async def test_admin_commands_reject_other_users_and_persist_pause(db, tmp_path)
 
 
 def test_all_required_task_types_exist():
-    assert set(TaskType) == {"PHOTO", "GIF", "VIDEO", "STICKER_PACK", "BACKGROUND_REMOVAL", "PACK_EDIT"}
+    assert set(TaskType) == {"PHOTO", "GIF", "VIDEO", "STICKER_PACK", "BACKGROUND_REMOVAL", "PACK_EDIT", "MOSAIC"}

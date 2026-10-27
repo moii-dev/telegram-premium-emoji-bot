@@ -16,7 +16,11 @@ def main():
     directory = Path(sys.argv[1])
     config = json.loads((directory / "config.json").read_text())
     raw = (directory / "input").read_bytes()
-    if config["operation"] == "tgs":
+    if config["operation"] == "mosaic":
+        from services.mosaic_image import render_archive
+
+        result = render_archive(raw, config["options"], config["max_pixels"])
+    elif config["operation"] == "tgs":
         result = convert_tgs(raw)
     else:
         processor = ImageProcessor(BackgroundRemover(config["model"]), config["max_pixels"])

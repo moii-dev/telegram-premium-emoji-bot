@@ -4,6 +4,9 @@
 
 ## Быстрый запуск
 
+Функция «Мозаика из фото»: сетки, готовые композиции и ограничения Telegram описаны
+в [инструкции](docs/mosaic.md).
+
 1. Создайте бота через [@BotFather](https://t.me/BotFather), получите токен.
 2. Скопируйте `.env.example` в `.env` и замените `BOT_TOKEN`.
    Установите FFmpeg с кодеком libvpx-vp9 и FFprobe в PATH либо задайте `FFMPEG_PATH` и `FFPROBE_PATH`. В текущем окружении Windows они скачаны в `.tools/ffmpeg`, пути настроены в локальном `.env`. Docker уже содержит FFmpeg и переопределяет эти пути на системные.

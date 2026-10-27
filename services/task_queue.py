@@ -21,6 +21,7 @@ TRANSIENT = (TelegramNetworkError, TelegramRetryAfter, TelegramServerError, Conn
 
 class TaskType(StrEnum):
     PHOTO = "PHOTO"
+    MOSAIC = "MOSAIC"
     PACK_EDIT = "PACK_EDIT"
     GIF = "GIF"
     VIDEO = "VIDEO"
@@ -38,6 +39,7 @@ class TaskQueueManager:
     def __init__(self, db, settings, bot_id, notify=None):
         self.db, self.settings, self.bot_id, self.notify = db, settings, bot_id, notify
         self.handlers = {}
+        self.cleanup_callbacks = []
         self.running = {}
         self.lock = asyncio.Lock()
         self.wake = asyncio.Event()
@@ -76,7 +78,7 @@ class TaskQueueManager:
         for row in rows:
             if time.time() - row["created_at"] > getattr(self.settings, "task_max_age_seconds", 86400):
                 await self.finish(row, "FAILED", "Срок ожидания задачи истёк. Отправьте файл снова.")
-            elif row["status"] == "PROCESSING" and row["mutation_uncertain"]:
+            elif row["status"] == "PROCESSING" and row["mutation_uncertain"] and row["task_type"] != TaskType.MOSAIC:
                 await self.finish(
                     row, "FAILED", "Результат запроса Telegram неизвестен. Проверьте набор перед повтором."
                 )
@@ -95,6 +97,8 @@ class TaskQueueManager:
 
         active = await self.db.rows("SELECT id FROM processing_tasks WHERE status IN ('PENDING','PROCESSING')")
         cleanup_scratch(self.settings, {row["id"] for row in active})
+        for cleanup in self.cleanup_callbacks:
+            await cleanup()
 
     async def enqueue(
         self,
@@ -309,7 +313,7 @@ class TaskQueueManager:
             saved = await self.get(row["id"])
             if (
                 isinstance(exc, TRANSIENT)
-                and not saved["mutation_uncertain"]
+                and (not saved["mutation_uncertain"] or row["task_type"] == TaskType.MOSAIC)
                 and saved["retry_count"] < self.settings.queue_retry_limit
             ):
                 delay = max(

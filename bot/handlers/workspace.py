@@ -25,6 +25,7 @@ def sources(sid, pid=None):
     return keyboard(
         [
             [("Фото", f"source:{sid}:photo", "primary", "photo")],
+            [("Мозаика из фото", f"mosaicstart:{sid}", "primary", "photo")],
             [("GIF / Видео", f"source:{sid}:video", None, "video")],
             [("Стикеры", f"source:{sid}:sticker", None, "sticker")],
             [("Стикерпак", f"source:{sid}:pack", None, "sticker_pack")],

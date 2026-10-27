@@ -5,6 +5,8 @@ import os
 import time
 from pathlib import Path
 
+import psutil
+
 
 async def heartbeat(db, bot, queue, path):
     while True:
@@ -20,7 +22,12 @@ async def heartbeat(db, bot, queue, path):
 
 def check(path):
     state = json.loads(path.read_text())
-    os.kill(state["pid"], 0)
+    # On Windows os.kill(pid, 0) terminates the process instead of probing it.
+    if os.name == "nt":
+        if not psutil.pid_exists(state["pid"]):
+            raise ProcessLookupError(state["pid"])
+    else:
+        os.kill(state["pid"], 0)
     if not 0 <= time.time() - state["time"] < 90:
         raise RuntimeError("Readiness expired")
 

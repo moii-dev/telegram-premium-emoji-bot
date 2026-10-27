@@ -115,6 +115,25 @@ def test_health_rejects_expired(tmp_path):
         check(path)
 
 
+def test_windows_health_probe_never_signals_process(tmp_path, monkeypatch):
+    import time
+
+    import services.runtime_health as health
+
+    monkeypatch.setattr(health.os, 'name', 'nt')
+    probe = Mock(return_value=True)
+    kill = Mock(side_effect=AssertionError('Windows health probe must not call os.kill'))
+    monkeypatch.setattr(health.psutil, 'pid_exists', probe)
+    monkeypatch.setattr(health.os, 'kill', kill)
+    path = tmp_path / 'health.json'
+    path.write_text(json.dumps({'pid': 123, 'time': time.time()}))
+    check(path)
+    probe.assert_called_once_with(123)
+    probe.return_value = False
+    with pytest.raises(ProcessLookupError):
+        check(path)
+
+
 @pytest.mark.skipif(__import__('sys').platform == 'win32', reason='Linux flock contract')
 def test_parallel_updater_and_interrupted_deployment(tmp_path, monkeypatch):
     import fcntl
