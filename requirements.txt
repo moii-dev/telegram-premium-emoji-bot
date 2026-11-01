@@ -2,7 +2,7 @@ aiogram>=3.31.0,<4
 Pillow>=13.0,<14
 rembg[cpu]>=2.0.72,<3
 opencv-python-headless>=4.13,<5
-aiosqlite>=0.22,<1
+aiosqlite>=0.22.1,<1
 pydantic-settings>=2.12,<3
 psutil>=7.2,<8
 
