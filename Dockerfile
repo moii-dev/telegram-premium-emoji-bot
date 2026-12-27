@@ -1,5 +1,5 @@
 # Wolfi uses glibc (not musl); both stages use the same pinned base and signed APK repository.
-FROM cgr.dev/chainguard/wolfi-base@sha256:360896efb0753a5701c48f860e17130c205eae5a264797aa3e7ea126ee2923a7 AS base
+FROM cgr.dev/chainguard/wolfi-base@sha256:0832f44406b8c9adac5783a829e2cae1daa7a7f32f56e61135f13151995385fc AS base
 RUN apk upgrade --no-cache
 FROM base AS python-deps
 RUN apk add --no-cache python-3.12 py3.12-pip
