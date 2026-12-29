@@ -18,6 +18,6 @@ Production собирается на Wolfi/glibc в двух stages, без pip/
 
 Container smoke дополнительно проверяет APK security floors, реально загруженную libxml2, отсутствие pip/компиляторов, read-only работу, реальные GIF/H264/H265/MPEG4/VP9 conversions и persistent SQLite/WAL. В publish тот же smoke запускается по точному GHCR digest ДО Cosign sign; неподписанный неготовый образ updater не примет. Образы linux/amd64, installer также проверяет amd64.
 
-Репозиторий moii-dev/premium-bot приватный (проверено read-only). GHCR package может оставаться приватным; VPS использует read:packages credential. GitHub artifact-attestations не требуются: применяется бесплатный keyless Cosign с OIDC. Sigstore transparency records содержат identity workflow/commit даже для приватного репозитория; основной Telegram token туда не передаётся. Сам подписанный workflow ещё требуется впервые выполнить на GitHub после разрешённого push.
+GHCR package может быть приватным — в этом случае VPS использует отдельный `read:packages` credential. Подпись образов выполняется бесплатным keyless Cosign через GitHub OIDC; Sigstore transparency records содержат только identity workflow и commit (секреты и `BOT_TOKEN` туда не попадают).
 
 CVE gate остаётся HIGH/CRITICAL, включая unfixed. Отдельные secret gates исходников, локального образа и опубликованного digest блокируют ВСЕ severities. MEDIUM sample credentials не обходят секретную проверку через threshold уязвимостей.

@@ -1,6 +1,6 @@
-# Первая установка: Ubuntu / ХорёкCloud
+# Первая установка на Ubuntu VPS
 
-Выполняет владелец сервера; Codex и GitHub не получают SSH. Нужны Ubuntu 22.04/24.04, 2 vCPU, 4 GB RAM, Docker Engine с Compose plugin, Python 3, curl и Cosign 3.1.4. Установите Docker из официального apt-репозитория Docker, Cosign из официального релиза Sigstore с проверкой контрольной суммы/подписи. Скрипт намеренно не выполняет curl|sh и не устанавливает непроверенные бинарники.
+Нужны Ubuntu 22.04/24.04, 2 vCPU, 4 GB RAM, Docker Engine с Compose plugin, Python 3, curl и Cosign 3.1.4. Установите Docker из официального apt-репозитория Docker и Cosign из официального релиза Sigstore с проверкой контрольной суммы. Скрипт установки не выполняет `curl | sh` и не скачивает непроверенные бинарники.
 
 Скопируйте проверенный checkout проекта на сервер. Из корня:
 
@@ -19,7 +19,7 @@ Installer идемпотентен: сохраняет app.env, data и backups;
 
 Staging устанавливается отдельно: `sudo bash deploy/install.sh moii-dev/premium-bot staging`, отдельный BOT_TOKEN в /opt/premium/staging/app.env. Не держите два ресурсоёмких окружения постоянно на 4 GB: после проверки остановите staging и его timer. Development использует обычный docker-compose.yml и отдельный .env/data volume.
 
-## Команды подготовки чистого VPS (выполняет владелец)
+## Команды подготовки чистого VPS
 
 ```bash
 sudo apt-get update
