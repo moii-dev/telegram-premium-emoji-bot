@@ -14,7 +14,7 @@ Actions закреплены SHA, версии перечислены в action-
 
 ## Образ первого релиза
 
-Production теперь собирается на Wolfi/glibc в двух stages, без pip/build tools. Это не Alpine и не musl. Изменение не затрагивает /app/data, SQLite, очереди или app entrypoint. IMAGE_SECURITY.md содержит полный аудит 208 исходных записей; IMAGE_VULNERABILITIES.csv — построчную таблицу.
+Production собирается на Wolfi/glibc в двух stages, без pip/build tools. Это не Alpine и не musl. Изменение не затрагивает /app/data, SQLite, очереди или app entrypoint.
 
 Container smoke дополнительно проверяет APK security floors, реально загруженную libxml2, отсутствие pip/компиляторов, read-only работу, реальные GIF/H264/H265/MPEG4/VP9 conversions и persistent SQLite/WAL. В publish тот же smoke запускается по точному GHCR digest ДО Cosign sign; неподписанный неготовый образ updater не примет. Образы linux/amd64, installer также проверяет amd64.
 

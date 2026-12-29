@@ -34,9 +34,9 @@ cp .env.example .env
 
 ## Docker
 
-На текущем Windows-компьютере Docker запускается через `.\scripts\start-docker.ps1`: скрипт сохраняет каталоги оставшихся служебных сокетов перед стартом Desktop. После готовности `docker info` используйте `docker compose up -d`. Актуальные данные работающего контейнера находятся в постоянном томе `premiumbot_bot-data`; локальная папка `data` оставлена как исходная копия и больше не синхронизируется с контейнером. Не запускайте одновременно локальный Python-бот с тем же токеном. Проверки и ограничение WSL до 4 ГБ описаны в [DOCKER_DIAGNOSTICS.md](DOCKER_DIAGNOSTICS.md).
+На текущем Windows-компьютере Docker запускается через `.\scripts\start-docker.ps1`: скрипт сохраняет каталоги оставшихся служебных сокетов перед стартом Desktop. После готовности `docker info` используйте `docker compose up -d`. Актуальные данные работающего контейнера находятся в постоянном томе `premiumbot_bot-data`; локальная папка `data` оставлена как исходная копия и больше не синхронизируется с контейнером. Не запускайте одновременно локальный Python-бот с тем же токеном.
 
-Очередь обработки, лимиты ресурсов, отмена, восстановление и команды администраторов описаны в [отчёте по очереди](reports/task-queue.md). Настройки перечислены в `.env.example`. Для доступа к `/queue_stats`, `/queue_pause`, `/queue_resume` задайте `ADMIN_IDS=[ваш_Telegram_ID]`.
+Настройки очереди обработки и лимитов ресурсов перечислены в `.env.example`. Для доступа к `/queue_stats`, `/queue_pause`, `/queue_resume` задайте `ADMIN_IDS=[ваш_Telegram_ID]`.
 
 ```bash
 cp .env.example .env
@@ -142,7 +142,7 @@ CPU-обработка выполняется в потоках через `asyn
 
 ## Данные и конфигурация
 
-Все секреты — в `.env`, исключённом из git и Docker context. SQLite хранит метаданные пользователей, настройки, историю, наборы, FSM и очередь; бинарные изображения в историю не записываются. Новые оригиналы доступны через Telegram `file_id` и не сохраняются в постоянном кеше. Для CPU/FFmpeg/импорта используются рабочие каталоги `DATA_DIR/scratch-v2`, очищаемые после обработки, ошибки или отмены. Готовые PNG/WEBM находятся в `DATA_DIR/images-v2`: TTL 24 часа, целевой лимит 128 МиБ; история и наборы сохраняются, результаты при необходимости скачиваются из Telegram. Активные задачи защищены от очистки. Старые `images`/`scratch` и резервные копии не мигрируются и не удаляются автоматически. Подробные пути, исключения, сроки и результаты проверки действующего контейнера: [PRIVACY_STORAGE_AUDIT.md](PRIVACY_STORAGE_AUDIT.md).
+Все секреты — в `.env`, исключённом из git и Docker context. SQLite хранит метаданные пользователей, настройки, историю, наборы, FSM и очередь; бинарные изображения в историю не записываются. Новые оригиналы доступны через Telegram `file_id` и не сохраняются в постоянном кеше. Для CPU/FFmpeg/импорта используются рабочие каталоги `DATA_DIR/scratch-v2`, очищаемые после обработки, ошибки или отмены. Готовые PNG/WEBM находятся в `DATA_DIR/images-v2`: TTL 24 часа, целевой лимит 128 МиБ; история и наборы сохраняются, результаты при необходимости скачиваются из Telegram. Активные задачи защищены от очистки. Старые `images`/`scratch` и резервные копии не мигрируются и не удаляются автоматически.
 
 По умолчанию история и её файлы хранятся 30 дней (`RETENTION_DAYS`). Ежечасно истёкшие записи удаляются, файлы без ссылок очищаются после истечения срока; общий кеш сохраняется, пока нужен хотя бы одной свежей записи. Уже опубликованные наборы остаются в Telegram, очистка их не затрагивает. База пользователей и реестр наборов сохраняются. Для резервной копии остановите бота и скопируйте весь каталог `data` или том Docker; восстанавливайте целиком с теми же путями.
 
@@ -159,7 +159,7 @@ CPU-обработка выполняется в потоках через `asyn
 
 Новые проверки включают реальное кодирование FFmpeg и Dispatcher-сценарий фото → GIF → выбор фрагмента. Если FFmpeg отсутствует, соответствующие тесты пропускаются; можно указать `TEST_FFMPEG` и `TEST_FFPROBE`.
 
-`python scripts/check_telegram.py` проверяет getMe без публикации. Для явной проверки публикации используйте `python scripts/integration_telegram.py --user-id ВАШ_ID`: скрипт создаёт собственные тестовые изображения и два набора Custom Emoji, а также обычный исходный стикерпак. Сообщения пользователям не отправляются. Отчёт сохраняется в `data/integration/telegram-report.json`. Результаты выполненной проверки описаны в [reports/verification.md](reports/verification.md).
+`python scripts/check_telegram.py` проверяет getMe без публикации. Для явной проверки публикации используйте `python scripts/integration_telegram.py --user-id ВАШ_ID`: скрипт создаёт собственные тестовые изображения и два набора Custom Emoji, а также обычный исходный стикерпак. Сообщения пользователям не отправляются. Отчёт сохраняется в `data/integration/telegram-report.json`.
 
 `requirements.txt` задаёт совместимые диапазоны библиотек; `requirements.lock` фиксирует разрешённые версии для воспроизводимого запуска (в том числе aiogram 3.31.0, Pillow 12.3.0 и rembg 2.0.86). Сквозной тест проводит `/start`, загрузку, редактирование и отказ в доступе к чужой истории через настоящий Dispatcher aiogram с тестовой HTTP-сессией.
 
@@ -195,8 +195,4 @@ COLORED_BUTTONS=true
 
 ## CI/CD и VPS
 
-Настройка GitHub Actions: [docs/CI_CD.md](docs/CI_CD.md). Первая установка: [docs/SERVER_SETUP.md](docs/SERVER_SETUP.md). Подтверждение digest: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). Резервные копии и откат: [docs/BACKUP_RESTORE.md](docs/BACKUP_RESTORE.md), [docs/ROLLBACK.md](docs/ROLLBACK.md).
-
-Готовность первого релиза: [docs/RELEASE_READINESS.md](docs/RELEASE_READINESS.md). Аудит Docker: [docs/IMAGE_SECURITY.md](docs/IMAGE_SECURITY.md).
-
-Фактический production-статус, сохранённые данные, backup и команды проверки: [docs/PRODUCTION_STATUS.md](docs/PRODUCTION_STATUS.md). Локальный прежний контейнер после переноса остановлен; development требует отдельного Telegram-токена.
+Настройка GitHub Actions: [docs/CI_CD.md](docs/CI_CD.md). Первая установка: [docs/SERVER_SETUP.md](docs/SERVER_SETUP.md). Подтверждение digest: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). Резервные копии и откат: [docs/BACKUP_RESTORE.md](docs/BACKUP_RESTORE.md), [docs/ROLLBACK.md](docs/ROLLBACK.md). Границы безопасности: [docs/SECURITY.md](docs/SECURITY.md). Сторонние компоненты и лицензии: [docs/THIRD_PARTY.md](docs/THIRD_PARTY.md).

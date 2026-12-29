@@ -4,15 +4,12 @@
 .runtime/
 .uv-cache/
 data/
-reports/docker-backup/
+reports/
 __pycache__/
 .pytest_cache/
 .pytest-local/
 .ruff_cache/
 *.pyc
-reports/load-test/data/
-reports/load-test/media/
-reports/load-test/models/
 
 
 .env.*
@@ -23,4 +20,3 @@ reports/load-test/models/
 backups/
 *.pem
 *.key
-reports/cicd/
